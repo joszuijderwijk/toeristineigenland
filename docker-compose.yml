@@ -1,0 +1,29 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      SITE: ${SITE:?Zet SITE in .env, bijvoorbeeld https://toerist.voorbeeld.nl}
+      BEHEERDER: ${BEHEERDER:-}
+      REGISTREREN: ${REGISTREREN:-open}
+      GASTEN: ${GASTEN:-}
+    volumes:
+      - gegevens:/data
+    # alleen bereikbaar vanaf deze machine, een eigen proxy verwijst hiernaar
+    ports:
+      - "127.0.0.1:${POORT:-8080}:8080"
+
+  # regelt HTTPS vanzelf. Start met: docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${SITE} --to app:8080
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy:/data
+    depends_on: [app]
+
+volumes:
+  gegevens:
+  caddy:

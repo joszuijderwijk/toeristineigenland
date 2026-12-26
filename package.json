@@ -1,0 +1,9 @@
+{
+  "name": "toerist-in-eigen-land",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Houd bij waar je in Nederland bent geweest en vergelijk je kaart met anderen",
+  "license": "MIT",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "start": "node server.js", "test": "node --test test/server.test.js" }
+}
