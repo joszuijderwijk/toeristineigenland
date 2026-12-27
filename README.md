@@ -99,5 +99,3 @@ Er is geen bouwstap en er zijn geen pakketten. `npm test` start een tijdelijke s
 ## Licentie
 
 De code valt onder de [MIT-licentie](LICENSE). Voor de data gelden eigen voorwaarden, zie [BRONNEN.md](BRONNEN.md).
-
-Een project van [Jos Zuijderwijk](https://joszuijderwijk.nl).

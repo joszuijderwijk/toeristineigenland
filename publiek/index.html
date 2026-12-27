@@ -28,16 +28,18 @@
       <button data-a="zoom" data-v="in" aria-label="Inzoomen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       <button data-a="zoom" data-v="uit" aria-label="Uitzoomen"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       <button data-a="zoom" data-v="heel" aria-label="Heel Nederland"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
-      <button data-a="groot" id="groot" aria-label="Kaart groter of kleiner"><svg viewBox="0 0 24 24"><path d="M6 10l6 6 6-6"/></svg></button>
     </div>
     <div id="laag"><select id="periode" aria-label="Periode op de kaart"><option value="">Alle jaren</option></select><button id="snel" data-a="snel" aria-pressed="false">Snel aantikken</button></div>
+    <div id="springer" role="group" aria-label="Spring naar een provincie"></div>
     <div id="tip" hidden></div>
   </section>
 
   <main id="paneel">
+    <button id="greep" aria-label="Paneel groter of kleiner"><i></i><span></span></button>
     <div id="zoekvak">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>
-      <input id="zoek" type="search" placeholder="Zoek een plaats of gemeente" autocomplete="off" enterkeyhint="search" aria-label="Zoek een plaats of gemeente">
+      <input id="zoek" type="search" placeholder="Zoek een plaats" autocomplete="off" enterkeyhint="search" aria-label="Zoek een plaats of gemeente">
+      <button id="wie" data-a="ga" data-v="account" hidden></button>
     </div>
     <div id="inhoud" tabindex="-1"><p class="stil">De kaart wordt geladen.</p></div>
   </main>

@@ -288,8 +288,9 @@ function past([x0, y0, x1, y1], w, h, m = .07, extra = 0) {
   const s = Math.min(w * (1 - 2 * m) / (x1 - x0), (h * (1 - 2 * m) - extra) / (y1 - y0));
   return { s, x: (x0 + x1) / 2 - w / 2 / s, y: (y0 + y1) / 2 - (h + extra) / 2 / s };
 }
-let vlucht = 0;
-function vlieg(doel, direct) {
+let vlucht = 0, wilHeel = true;        // wilHeel: heel Nederland blijft in beeld als de ruimte verandert
+function vlieg(doel, direct, isHeel = false) {
+  wilHeel = isHeel;
   const v = ++vlucht, a = { ...kijk }, t0 = performance.now(), duur = direct || matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 420;
   const w = vak.w, h = vak.h, mid = k => [k.x + w / 2 / k.s, k.y + h / 2 / k.s], [ax, ay] = mid(a), [bx, by] = mid(doel);
   const stap = t => {
@@ -298,12 +299,14 @@ function vlieg(doel, direct) {
   };
   duur ? requestAnimationFrame(stap) : stap(t0);
 }
-/* ruimte onderin voor de knoppen, zodat Zuid-Limburg vrij blijft */
-const pasHeel = () => past(vakVan(G), vak.w, vak.h - 56, .03);
-const toonHeel = direct => { heel = pasHeel(); vlieg(heel, direct); };
-const zoomOp = (gs, m = .2) => { if (!gs.length || !vak.w) return; const d = past(vakVan(gs), vak.w, vak.h, m); d.s = Math.min(d.s, heel.s * 14); const x = kijk, v = past(vakVan(gs), vak.w, vak.h, m); const r = d.s / v.s; if (r < 1) { const cxm = v.x + vak.w / 2 / v.s, cym = v.y + vak.h / 2 / v.s; d.x = cxm - vak.w / 2 / d.s; d.y = cym - vak.h / 2 / d.s; } vlieg(d); };
+/* op een telefoon ligt het paneel als schuifblad over de kaart; dek is wat daardoor onderin wegvalt */
+const smal = matchMedia("(max-width:660px)");
+const dek = () => !smal.matches ? 56 : ui.blad === "half" ? vak.h * .55 : ui.snel ? 118 : 148;
+const pasHeel = () => past(vakVan(G), vak.w, vak.h - dek(), .03);
+const toonHeel = direct => { heel = pasHeel(); vlieg(heel, direct, true); };
+const zoomOp = (gs, m = .2) => { if (!gs.length || !vak.w) return; const h = vak.h - (smal.matches ? ui.sel ? 220 : dek() : 0), v = past(vakVan(gs), vak.w, h, m), s = Math.min(v.s, heel.s * 14); vlieg({ s, x: v.x + vak.w / 2 / v.s - vak.w / 2 / s, y: v.y + h / 2 / v.s - h / 2 / s }); };
 function schaal(f, sx = vak.w / 2, sy = vak.h / 2) {
-  vlucht++; const s = Math.max(heel.s * .8, Math.min(heel.s * 40, kijk.s * f)), ux = kijk.x + sx / kijk.s, uy = kijk.y + sy / kijk.s;
+  vlucht++; wilHeel = false; const s = Math.max(heel.s * .8, Math.min(heel.s * 40, kijk.s * f)), ux = kijk.x + sx / kijk.s, uy = kijk.y + sy / kijk.s;
   kijk = { s, x: ux - sx / s, y: uy - sy / s }; begrens(); plan();
 }
 function begrens() { const [x0, y0, x1, y1] = vakVan(G), w = vak.w / kijk.s, h = vak.h / kijk.s; kijk.x = Math.max(x0 - w * .7, Math.min(x1 - w * .3, kijk.x)); kijk.y = Math.max(y0 - h * .7, Math.min(y1 - h * .3, kijk.y)); }
@@ -369,7 +372,7 @@ function schilder(c, w, h, k, r, o = {}) {
 function tekenKaart() { if (!heel) return; if (schilder(cx, vak.w, vak.h, kijk, dpr)) plan(); }
 function meet() {
   const r = cv.getBoundingClientRect(); if (!r.width || !r.height || !G.length) return;
-  const was = heel && Math.abs(kijk.s / heel.s - 1) < .02, mx = kijk.x + vak.w / 2 / kijk.s, my = kijk.y + vak.h / 2 / kijk.s;
+  const was = wilHeel, mx = kijk.x + vak.w / 2 / kijk.s, my = kijk.y + vak.h / 2 / kijk.s;
   vak = { w: r.width, h: r.height }; dpr = Math.min(3, devicePixelRatio || 1); cv.width = Math.round(vak.w * dpr); cv.height = Math.round(vak.h * dpr);
   heel = pasHeel(); if (!kijk.klaar && (was || kijk.s === 1)) { vlucht++; kijk = { ...heel }; } else { kijk.x = mx - vak.w / 2 / kijk.s; kijk.y = my - vak.h / 2 / kijk.s; }
   tekenKaart();
@@ -385,17 +388,17 @@ cv.addEventListener("pointerdown", ev => { if (!heel) return; vlucht++; try { cv
 cv.addEventListener("pointermove", ev => {
   if (!heel) return; const n = lok(ev), o = vingers.get(ev.pointerId);
   if (!o) { if (ev.pointerType === "mouse") wijs(n); return; }
-  if (vingers.size === 1) { const dx = n[0] - o[0], dy = n[1] - o[1]; if (!bewogen && Math.hypot(dx, dy) < 6) return; bewogen = true; kijk.x -= dx / kijk.s; kijk.y -= dy / kijk.s; begrens(); plan(); vingers.set(ev.pointerId, n); }
+  if (vingers.size === 1) { const dx = n[0] - o[0], dy = n[1] - o[1]; if (!bewogen && Math.hypot(dx, dy) < 6) return; bewogen = true; wilHeel = false; kijk.x -= dx / kijk.s; kijk.y -= dy / kijk.s; begrens(); plan(); vingers.set(ev.pointerId, n); }
   else {
     const [a, b] = [...vingers.values()], d0 = Math.hypot(a[0] - b[0], a[1] - b[1]), m0 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     vingers.set(ev.pointerId, n); const [c, d] = [...vingers.values()], d1 = Math.hypot(c[0] - d[0], c[1] - d[1]), m1 = [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2];
     kijk.x -= (m1[0] - m0[0]) / kijk.s; kijk.y -= (m1[1] - m0[1]) / kijk.s; if (d0 > 0) schaal(d1 / d0, ...m1);
   }
 });
-const los = ev => { const had = vingers.delete(ev.pointerId); if (had && ev.type === "pointerup" && !bewogen && !vingers.size) { const g = raak(...lok(ev)); if (g) tik(g); } };
+const los = ev => { const had = vingers.delete(ev.pointerId); if (had && ev.type === "pointerup" && !bewogen && !vingers.size) { const g = raak(...lok(ev)); if (g) tik(g); else if (smal.matches && ui.sel) naar(ui.tab); } };
 cv.addEventListener("pointerup", los); cv.addEventListener("pointercancel", los); cv.addEventListener("pointerleave", () => { $("#tip").hidden = true; });
 cv.addEventListener("wheel", ev => { ev.preventDefault(); if (heel) schaal(Math.exp(-Math.max(-120, Math.min(120, ev.deltaY)) * (ev.ctrlKey ? .012 : .0025)), ...lok(ev)); }, { passive: false });
-cv.addEventListener("keydown", ev => { const s = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key]; if (s) { ev.preventDefault(); kijk.x += s[0] * 60 / kijk.s; kijk.y += s[1] * 60 / kijk.s; begrens(); plan(); } else if ("+=".includes(ev.key)) schaal(1.4); else if (ev.key === "-") schaal(1 / 1.4); });
+cv.addEventListener("keydown", ev => { const s = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key]; if (s) { ev.preventDefault(); wilHeel = false; kijk.x += s[0] * 60 / kijk.s; kijk.y += s[1] * 60 / kijk.s; begrens(); plan(); } else if ("+=".includes(ev.key)) schaal(1.4); else if (ev.key === "-") schaal(1 / 1.4); });
 function wijs([x, y]) {
   const g = opPunt(kijk.x + x / kijk.s, kijk.y + y / kijk.s), t = $("#tip"); t.hidden = !g; cv.style.cursor = g ? "pointer" : "grab"; if (!g) return;
   const r = rec(g.id); t.textContent = g.n + (ui.per && r.s === "g" ? (bezocht(g.id) ? ", " + inPeriode() : ", andere jaren of zonder datum") : r.s === "g" ? (r.p.length ? `, ${mv(r.p.length, "plaats", "plaatsen")}` : ", geweest") : r.s === "w" ? ", wil ik heen" : "");
@@ -406,29 +409,44 @@ function tik(g) {
     if (bezocht(g.id)) return open(g.id); const r = rec(g.id), d = ui.per === "12" ? vandaag().slice(0, 4) : ui.per;
     return void wijzig({ [g.id]: { ...r, s: "g", b: [...r.b, { i: uid(), p: "", d, t: "" }] } }, `${g.n} staat in je logboek bij ${d}`);
   }
-  if (ui.snel) { const r = rec(g.id); r.p.length || r.b.length ? open(g.id) : zetStatus(g.id, r.s === "g" ? "" : "g"); } else open(g.id); }
+  if (ui.snel) { const r = rec(g.id); if (!r.p.length && !r.b.length) return void zetStatus(g.id, r.s === "g" ? "" : "g"); if (smal.matches) return meld(`${g.n} staat al op je kaart, met ${r.p.length ? mv(r.p.length, "plaats", "plaatsen") : mv(r.b.length, "bezoek", "bezoeken")}`); return open(g.id); }
+  ui.tikt = true; ui.hoe = "kaart"; open(g.id);
+}
 
 /* ---------- schermen ---------- */
-let ui = { tab: "kaart", sel: null, prov: null, lijst: null, met: null, zicht: "wie", km: 0, meerTips: false, per: null, datums: false, snel: false, stap: 0, buurt: false, pf: "", concept: null, tip: null, imp: null, kaart: null, vroeger: false };
-const TABS = ["kaart", "logboek", "ideeen", "samen", "meer"];
-const tabTitel = { kaart: "Mijn kaart", logboek: "Logboek", ideeen: "Ideeën", samen: "Samen", meer: "Meer" };
+let ui = { tab: "kaart", sel: null, prov: null, lijst: null, met: null, zicht: "wie", km: 0, meerTips: false, per: null, datums: false, snel: false, stap: 0, buurt: false, pf: "", concept: null, tip: null, imp: null, kaart: null, vroeger: false, blad: "laag", hoe: "", tikt: false, ruim: 0 };
+const TABS = ["kaart", "logboek", "ideeen", "samen", "meer", ...(window.ToeristKoppeling ? ["account"] : [])];
+const tabTitel = { kaart: "Mijn kaart", logboek: "Logboek", ideeen: "Ideeën", samen: "Samen", meer: "Meer", account: "Account" };
+/* schuifblad op een telefoon: laag (alleen zoeken), kaart (één gemeente), half en vol */
+function zetBlad(b) {
+  ui.blad = b; $("#app").dataset.blad = b; $("#paneel").style.height = ""; if (!smal.matches || !heel || b === "vol" || b === "kaart") return;
+  if (wilHeel) toonHeel(); else heel = pasHeel();
+}
+const inStart = () => klaar && !ui.kaart && ui.tab === "kaart" && !ui.sel && !ui.prov && !ui.datums && (isLeeg() && !prof.klaar || ui.stap > 0);
 function naar(hash) { if (location.hash === "#" + hash) route(); else location.hash = hash; }
 const open = id => { ui.concept = null; ui.pf = ""; ui.buurt = false; naar("gemeente-" + id); };
 function route() {
   const h = location.hash.slice(1), m = h.match(/^gemeente-(.+)$/), v = h.match(/^provincie-(.+)$/), l = h.match(/^lijst-(.+)$/), vorig = ui.sel;
   ui.sel = ui.prov = ui.lijst = null; ui.datums = h === "datums"; if (ui.datums) ui.tab = "kaart"; $("#zoek").value = "";
   const id = m && (FUSIES[m[1]] || m[1]);
-  if (id && gem.has(id)) { ui.sel = id; if (vorig !== id) zoomOp([gem.get(id)], .24); $("#app").classList.remove("groot"); }
+  const hoe = ui.hoe, tikt = ui.tikt; ui.hoe = ""; ui.tikt = false;
+  if (id && gem.has(id)) {
+    ui.sel = id; zetBlad(hoe || "kaart"); const g = gem.get(id);
+    if (!smal.matches || !tikt) { if (vorig !== id) zoomOp([g], .24); ui.blijf = false; }
+    else { ui.blijf = true; const y = (g.y - kijk.y) * kijk.s, vrij = vak.h - 240; if (y > vrij) vlieg({ ...kijk, y: kijk.y + (y - vrij) / kijk.s }); }   // de tik blijft in beeld, zonder te springen
+  }
   else if (v && PROV.some(p => docId(p) === "p-" + v[1])) { ui.prov = PROV.find(p => docId(p) === "p-" + v[1]); ui.tab = "kaart"; zoomOp(G.filter(g => g.p === ui.prov), .08); }
   else if (l && LIJSTJES.some(x => x.id === l[1])) { ui.lijst = l[1]; ui.tab = "ideeen"; zoomOp(LIJSTJES.find(x => x.id === l[1]).items.map(i => gem.get(i.g)), .12); }
-  else { if (TABS.includes(h)) ui.tab = h; if (heel && (vorig || ui.uit)) toonHeel(); }
+  else { if (TABS.includes(h)) ui.tab = h; if (heel && (vorig && !(smal.matches && ui.blijf) || ui.uit)) setTimeout(toonHeel, 0); }
+  if (!ui.sel) zetBlad(ui.prov || ui.lijst || ui.tab === "samen" && ui.met ? "half" : ui.tab === "kaart" && !ui.datums ? "laag" : "vol");
   ui.uit = !!(ui.prov || ui.lijst); if (ui.tab !== "samen") ui.met = null; else if (ui.kaart && !ui.sel) KOP.wissel(null, true);
   teken(); $("#inhoud").scrollTop = 0;
 }
 const vinkKnop = (aan, attr, label, w) => `<button class="vink${w && !aan ? " w" : ""}" aria-pressed="${aan}" ${attr} aria-label="${e(label)}">${VINK}</button>`;
 const gemRij = (g, extra) => { const r = rec(g.id); return `<li><button class="naam" data-a="open" data-v="${g.id}">${e(g.n)}<small>${extra ?? (r.p.length ? mv(r.p.length, "plaats", "plaatsen") : r.s === "w" ? "Wil ik heen" : r.s === "g" ? "Geweest" : "")}</small></button>${vinkKnop(r.s === "g", `data-a="vinkg" data-v="${g.id}" data-k="vg${g.id}"`, g.n + " geweest", r.s === "w")}</li>`; };
 const terugKnop = (h, t) => `<button class="tekst" data-a="ga" data-v="${h}">‹ ${t}</button>`;
-const voet = () => `<footer class="onder"><span>Dit is een project van <a href="https://joszuijderwijk.nl" target="_blank" rel="noopener">Jos Zuijderwijk</a>. Grenzen: CBS en Kadaster, CC BY 4.0</span><span data-sync>${e(sync)}</span></footer>`;
+const REPO = "https://github.com/joszuijderwijk/toeristineigenland";
+const voet = () => `<footer class="onder"><span>Dit is een project van <a href="https://joszuijderwijk.nl" target="_blank" rel="noopener">Jos Zuijderwijk</a>. <a href="${REPO}" target="_blank" rel="noopener">Broncode op GitHub</a>, MIT-licentie. <a href="${REPO}/blob/main/BRONNEN.md" target="_blank" rel="noopener">Kaartgegevens</a> van CBS en Kadaster.</span><span data-sync>${e(sync)}</span></footer>`;
 const toonSync = () => document.querySelectorAll("[data-sync]").forEach(x => { x.textContent = sync; });
 
 function mijlpaal() {
@@ -444,9 +462,9 @@ function mijlpaal() {
 const schermen = {
   kaart() {
     if (!klaar) return `<h2>Je kaart wordt opgehaald</h2><p class="stil">${tijdOp ? "Het duurt langer dan normaal. Je kunt de kaart alvast bekijken." : "Een ogenblik."}</p>`;
-    if (!ui.kaart && (isLeeg() && !prof.klaar || ui.stap)) return begin();
+    if (inStart()) return begin();
     const b = alleB().filter(x => x.d).sort((a, c) => c.d.localeCompare(a.d)).slice(0, 3), zd = zonderDatum().length;
-    return `${KOP ? KOP.kaartKop() : ""}${terugval ? `<p class="waarschuwing">Je kaart staat alleen in deze browser. Maak af en toe een back-up onder Meer.</p>` : ""}
+    return `${KOP ? KOP.kaartKop() + KOP.strook() : ""}${terugval ? `<p class="waarschuwing">Je kaart staat alleen in deze browser. Maak af en toe een back-up onder Meer.</p>` : ""}
     ${oudeKaart()}
     ${ui.per ? periodeScherm() : `<h2>${isLeeg() ? "Tik je eerste gemeente aan" : e(mijlpaal())}</h2>
     ${isLeeg() ? `<p class="stil">Kies er een op de kaart, of zoek een plaats hierboven.</p>` : ""}`}
@@ -478,29 +496,31 @@ const schermen = {
     <h3>Lijstjes om af te werken</h3>${LIJSTJES.map(l => { const n = l.items.filter(itemKlaar).length; return `<button class="balk" style="grid-template-columns:minmax(0,10.500em) minmax(0,1fr) 3.200em" data-a="ga" data-v="lijst-${l.id}"><span>${l.titel}</span><u><b style="width:${n / l.items.length * 100}%"></b></u><span>${n}/${l.items.length}</span></button>`; }).join("")}`;
   },
   samen() {
-    if (met().length) return vergelijkScherm();
-    return `<h2>Vergelijk en deel je kaart</h2>
-    ${KOP ? KOP.samen() : modus === "account" ? `<div class="doos"><label class="schakel"><input type="checkbox" id="delen" ${prof.delen ? "checked" : ""}>Anderen mogen mijn kaart zien</label>
-      <label for="mijnnaam" style="font-weight:600">Je naam op de kaart</label><input id="mijnnaam" maxlength="40" value="${e(prof.naam || "")}" placeholder="Bijvoorbeeld Jos" autocomplete="nickname">
-      <p class="stil klein" style="margin:0">Zichtbaar voor iedereen met toegang tot deze pagina: je naam, je gemeenten, je verlanglijst en je aantal plaatsen. Zo zien jullie ook waar je allebei nog niet was. Welke plaatsen, datums en notities blijven privé.</p></div>
-      <h3>Kaarten van anderen</h3>${kaarten.length ? kaartLijst() : `<p class="stil">Nog niemand deelt een kaart. Nodig iemand uit voor deze pagina, dan kunnen jullie vergelijken.</p>`}<div class="rij"><claude-share></claude-share></div>`
+    if (met().length) return vergelijkScherm(); if (KOP?.uitgenodigd()) return `<h2>Je bent uitgenodigd</h2>${KOP.samen()}`;
+    return `<h2>Met wie deel je je kaart?</h2>
+    ${KOP ? KOP.samen() : modus === "account" ? `<p class="wieziet ${prof.delen ? "aan" : ""}">${prof.delen ? "Zichtbaar voor iedereen die deze pagina mag openen." : "Je kaart is privé. Alleen jij ziet hem."}</p>
+      <div class="doos"><label for="mijnnaam" style="font-weight:600">Je naam op de kaart</label><input id="mijnnaam" maxlength="40" value="${e(prof.naam || "")}" placeholder="Bijvoorbeeld Jos" autocomplete="nickname">
+      <label class="schakel"><input type="checkbox" id="delen" ${prof.delen ? "checked" : ""}>Mijn kaart laten zien</label>${zichtUitleg}</div>
+      <h3>Wie doet er mee?</h3>${kaarten.length ? kaartLijst() : `<p class="stil">Nog niemand. Nodig iemand uit voor deze pagina en vraag diegene ook Mijn kaart laten zien aan te zetten.</p>`}<div class="rij"><claude-share></claude-share></div>`
       : `<p class="stil">Vergelijken werkt als je bent ingelogd en op deze pagina mag bewaren. Een afbeelding maken kan altijd.</p>`}
     <h3>Afbeelding van je kaart${ui.per ? ` ${inPeriode()}` : ""}</h3>${ui.beeld ? `<img class="voorbeeld" src="${ui.beeld}" alt="Je kaart met ${alleG().length} gemeenten">${down ? `<button class="knop" data-a="bewaarbeeld">Afbeelding bewaren</button>` : `<p class="stil">Houd de afbeelding ingedrukt, of klik er met rechts op, om hem te bewaren.</p>`}` : `<p class="stil">Voor een appgroep of Instagram. Kies op de kaart een jaar en je maakt een jaaroverzicht.</p><button class="knop licht" data-a="beeld">Maak een afbeelding</button>`}
     <h3>Als tekst</h3><p class="doos" style="display:block">${e(deelTekst())}</p><button class="knop licht" data-a="kopieer">Tekst kopiëren</button>`;
   },
   meer() {
-    if (ui.kaart) return `<h2>Instellingen en gegevens</h2><p>Je bekijkt een gedeelde kaart. Import, back-up en wissen horen bij je eigen kaart.</p><button class="knop" data-a="wissel" data-v="">Naar mijn eigen kaart</button>${KOP.account()}`;
+    if (ui.kaart) return `<h2>Instellingen en gegevens</h2><p>Je bekijkt een gedeelde kaart. Import, back-up en wissen horen bij je eigen kaart.</p><button class="knop" data-a="wissel" data-v="">Naar mijn eigen kaart</button>`;
     return `<h2>Instellingen en gegevens</h2>
     <h3>Waar woon je?</h3>${prof.thuis ? `<div class="rij"><strong>${e(prof.thuis.n)}</strong><button class="tekst" data-a="thuisweg">Wijzigen</button></div>` : `${kiezer("thuis", "Zoek je woonplaats")}`}
-    <h3>Snel vullen</h3><p class="stil">Loop de startvragen door: je woonplaats, de omgeving en bekende uitjes.</p><button class="knop licht" data-a="startvragen">Startvragen openen</button>
+    <h3>Snel vullen</h3><p class="stil">Vier vragen: woonplaatsen, omgeving, steden en uitjes.</p><button class="knop licht" data-a="startvragen">Startvragen openen</button>
     <h3>Importeren</h3><p class="stil">Kies je tijdlijn uit Google Maps, foto's met een locatie (JPG) of een back-up. Alles wordt in je browser gelezen. Er gaat geen bestand naar een server.</p>
     <label class="knop licht" for="bestand" style="cursor:pointer">Bestanden kiezen</label><input id="bestand" type="file" accept=".json,application/json,image/jpeg" multiple style="position:absolute;opacity:0;width:1px;height:1px">
     ${ui.imp ? importScherm() : `<details><summary class="tekst">Zo haal je je tijdlijn uit Google Maps</summary><p>Android: Instellingen van je telefoon, Locatie, Locatieservices, Tijdlijn, en kies Tijdlijngegevens exporteren.</p><p>iPhone: open Google Maps, tik op je profielfoto, Instellingen, Persoonlijke content, en kies Tijdlijngegevens exporteren.</p><p class="stil">De namen kunnen per telefoon en versie iets verschillen.</p></details>`}
     <h3>Back-up</h3><div class="rij">${down ? `<button class="knop licht" data-a="backup">Back-up bewaren</button>` : ""}<button class="knop licht" data-a="backupkopie">Back-up kopiëren</button></div><p class="stil klein" style="margin-top:8px">Een gekopieerde back-up plak je in een .json-bestand. Dat lees je hierboven weer in.</p>
-    ${KOP ? KOP.account() : ""}<h3>Opslag</h3><p class="stil">${modus === "account" ? KOP ? KOP.opslagTekst() : "Je kaart staat in je eigen, afgeschermde deel van deze pagina. Je ziet dezelfde stand op elk apparaat waarop je bent ingelogd. Andere bezoekers kunnen er niet bij." : modus === "lokaal" ? "Je kaart staat alleen in deze browser. Wis je je browsergegevens, dan is hij weg." : "Je kaart wordt nog geladen."}</p>
+    ${KOP ? `<h3>Account</h3>${KOP.kort()}` : ""}<h3>Opslag</h3><p class="stil">${modus === "account" ? KOP ? KOP.opslagTekst() : "Je kaart staat in je eigen, afgeschermde deel van deze pagina. Je ziet dezelfde stand op elk apparaat waarop je bent ingelogd. Andere bezoekers kunnen er niet bij." : modus === "lokaal" ? "Je kaart staat alleen in deze browser. Wis je je browsergegevens, dan is hij weg." : "Je kaart wordt nog geladen."}</p>
     ${ui.wis ? `<div class="doos"><p style="margin:0"><strong>Alles wissen?</strong> Je gemeenten, plaatsen, bezoeken en verlanglijst verdwijnen.</p><div class="rij"><button class="knop gevaar" data-a="wisecht">Ja, wis alles</button><button class="knop licht" data-a="wisniet">Annuleren</button></div></div>` : `<button class="knop gevaar" data-a="wis">Alles wissen</button>`}`;
   },
+  account: () => KOP ? KOP.account() : `<p class="stil">Een ogenblik.</p>`,
 };
+const zichtUitleg = `<dl class="zicht"><dt>Anderen zien</dt><dd>je naam, je gemeenten, je verlanglijst en je aantal plaatsen</dd><dt>Blijft privé</dt><dd>welke plaatsen, je woonplaats, datums en notities</dd></dl>`;
 const kaartLijst = () => `<ul class="lijst">${kaarten.filter(x => x.id !== "gast").map(x => `<li><button class="naam" data-a="met" data-v="${e(x.id)}">${e(x.naam)}<small>${mv(x.g.length, "gemeente", "gemeenten")}, waarvan ${x.g.filter(geweest).length} samen</small></button><button class="knop licht" data-a="nieuwmet" data-v="${e(x.id)}">Nog nieuw</button></li>`).join("")}</ul>`;
 /* plekken waar niemand van jullie nog was: wensen eerst, dan dichtbij, dan bekende uitjes */
 let tipIds = new Set();
@@ -517,12 +537,13 @@ function vergelijkScherm() {
   const wie = met(), n = wie.length, een = n === 1, nm = een ? wie[0].naam : "", mijn = alleG().map(g => g.id), samen = mijn.filter(i => wie.every(k => k.g.includes(i))).length;
   const anderen = new Set(wie.flatMap(k => k.g)), zij = [...anderen].filter(i => !geweest(i)).length, l = tips(), th = thuisPlek(), tot = n + 1, toon = ui.meerTips ? 60 : 8;
   const gids = alleW().filter(g => anderen.has(g.id)), rest = kaarten.filter(k => k.id !== "gast");
-  return `<button class="tekst" data-a="met" data-v="">‹ Samen</button><h2>${een ? `Jij en ${e(nm)}` : `Jij, ${e(namen(wie.map(k => k.naam)))}`}</h2>
+  return `<div class="terugkop"><button class="tekst" data-a="met" data-v="">‹ Samen</button><h2>${een ? `Jij en ${e(nm)}` : `Jij, ${e(namen(wie.map(k => k.naam)))}`}</h2></div>
+  ${ui.met.includes("gast") && KOP ? KOP.gast() : ""}
   ${rest.length > 1 || rest.length && wie.some(k => k.id === "gast") ? `<div class="chips" role="group" aria-label="Met wie">${rest.map(k => `<button class="chip" data-a="metbij" data-v="${e(k.id)}" data-k="mb${e(k.id)}" aria-pressed="${ui.met.includes(k.id)}">${e(k.naam)}</button>`).join("")}</div>` : ""}
-  <div class="keuze twee" role="group" aria-label="Wat toont de kaart"><button data-a="zicht" data-v="wie" data-k="zw" aria-pressed="${ui.zicht === "wie"}">Wie was waar</button><button data-a="zicht" data-v="nieuw" data-k="zn" aria-pressed="${ui.zicht === "nieuw"}">Nog nieuw voor ${een ? "allebei" : "iedereen"}</button></div>
+  <div class="keuze twee" role="group" aria-label="Wat toont de kaart"><button data-a="zicht" data-v="wie" data-k="zw" aria-pressed="${ui.zicht === "wie"}">Wie was waar</button><button data-a="zicht" data-v="nieuw" data-k="zn" aria-pressed="${ui.zicht === "nieuw"}">Nog nieuw</button></div>
   ${ui.zicht === "wie" ? `<div class="trio"><div style="background:${K.oranje}"><b>${samen}</b>${een ? "allebei" : "iedereen"}</div><div style="background:${K.half}"><b>${mijn.length - samen}</b>${een ? "alleen jij" : "jij, nog niet iedereen"}</div><div style="background:${K.ander};color:#00231f"><b>${zij}</b>${een ? `alleen ${e(nm)}` : "zonder jou"}</div></div>
     ${gids.length ? `<h3>${een ? `${e(nm)} kan je hier rondleiden` : "Hier kan iemand je rondleiden"}</h3><ul class="lijst">${gids.map(g => gemRij(g, e(een ? g.p : namen(wie.filter(k => k.g.includes(g.id)).map(k => k.naam))))).join("")}</ul>` : ""}
-    ${kaarten.some(k => k.id === "gast") && KOP ? KOP.gast() : ""}`
+`
   : `<h3 style="margin-top:14px">${mv(l.length, "gemeente", "gemeenten")} waar ${een ? "jullie allebei" : "niemand van jullie"} nog ${een ? "niet waren" : "was"}</h3>
     ${th ? `<div class="chips" role="group" aria-label="Afstand">${[[25, "25 km"], [50, "50 km"], [100, "100 km"], [0, "Alles"]].map(([v, t]) => `<button class="chip" data-a="km" data-v="${v}" data-k="km${v}" aria-pressed="${ui.km === v}">${t}</button>`).join("")}</div><p class="stil klein">Hemelsbreed vanaf ${e(th.n)}.</p>` : `<button class="tekst" data-a="ga" data-v="meer">Kies je woonplaats om op afstand te zoeken</button>`}
     ${l.length ? `<ul class="lijst">${l.slice(0, toon).map(x => `<li><button class="naam" data-a="open" data-v="${x.g.id}">${e(x.g.n)}<small>${[x.w.length && e(wensTekst(x.w, tot)), x.u.length && e(x.u.slice(0, 2).join(", ")), x.d != null ? Math.round(x.d) + " km" : x.g.p].filter(Boolean).join(", ")}</small></button><button class="vink ster" data-a="wens" data-v="${x.g.id}" data-k="we${x.g.id}" aria-pressed="${rec(x.g.id).s === "w"}" aria-label="${e(x.g.n)} op je verlanglijst">${STER}</button></li>`).join("")}</ul>
@@ -550,26 +571,57 @@ const kiezer = (id, ph) => `<div><input id="${id}" class="kiezer" type="text" pl
 const kiesLijst = id => (ui["k" + id] ? zoek(ui["k" + id], 6).filter(x => x.pl) : []).map(x => `<li><button class="naam" data-a="kies" data-v="${id}" data-g="${x.g.id}" data-n="${e(x.pl.n)}">${e(x.pl.n)}<small>${e(x.g.n)}, ${x.g.p}</small></button></li>`).join("");
 
 const oudeKaart = () => modus === "account" && Object.keys(lees()?.g || {}).length ? `<p class="waarschuwing">In deze browser staat nog een kaart van voor je inlogde. <button class="tekst" data-a="overzetten">Toevoegen aan mijn account</button> of <button class="tekst" data-a="weggooien">weggooien</button></p>` : "";
-/* startvragen */
-let start = [];
+/* startvragen: eenmalig, in weinig tikken zo veel mogelijk op de kaart */
+let start = [], ring = { km: 0, ids: [] };
+const STEDEN = [["Amsterdam"],["Rotterdam"],["Den Haag","den-haag"],["Utrecht"],["Eindhoven"],["Groningen"],["Tilburg"],["Almere","almere"],["Breda"],["Nijmegen"],["Arnhem"],["Haarlem"],["Enschede"],["Amersfoort"],["Apeldoorn"],["Den Bosch","s-hertogenbosch"],["Zwolle"],["Leiden"],["Leeuwarden"],["Maastricht"],["Dordrecht"],["Delft"],["Alkmaar"],["Deventer"],["Gouda"],["Middelburg"],["Hilversum"],["Venlo"],["Roermond"],["Assen"],["Lelystad"],["Hoorn"],["Zutphen"],["Den Helder","den-helder"],["Harderwijk"],["Vlissingen"],["Bergen op Zoom","bergen-op-zoom"],["Heerenveen"],["Emmen"],["Gorinchem"]].map(([l, g]) => ({ l, g: g || l.toLowerCase() }));
+const stadItem = x => { const g = gem.get(x.g), p = g.opNaam.get(x.l) || g.opNaam.get(g.n) || g.plaatsen.find(p => p.n.includes(x.l) || x.l === "Den Bosch" && /Hertogenbosch/.test(p.n)); return { naam: p?.n, g: x.g, label: x.l }; };
+const STRAND = [["Zandvoort","zandvoort"],["Scheveningen","den-haag"],["Noordwijk","noordwijk"],["Katwijk","katwijk"],["Egmond aan Zee","bergen-nh"],["Bergen","bergen-nh"],["Callantsoog","schagen"],["Domburg","veere"],["Zoutelande","veere"],["Renesse","schouwen-duiveland"],["Ouddorp","goeree-overflakkee"],["Cadzand","sluis"]];
+const PARKEN = [["Efteling","loon-op-zand","Kaatsheuvel"],["Walibi","dronten","Biddinghuizen"],["Toverland","horst-aan-de-maas","Sevenum"],["Slagharen","hardenberg"],["Duinrell","wassenaar","Wassenaar"],["Beekse Bergen","hilvarenbeek","Hilvarenbeek"],["Hoge Veluwe","ede","Otterlo"],["Wildlands Emmen","emmen","Emmen"],["Apenheul","apeldoorn","Apeldoorn"],["Drielandenpunt","vaals","Vaals"],["Valkenburg","valkenburg-aan-de-geul"],["Biesbosch","drimmelen"]];
+let groepen;
+function startGroepen() {
+  if (groepen) return groepen; const lijst = id => LIJSTJES.find(x => x.id === id), los = l => l.filter(x => gem.has(x[1])).map(([label, g, n]) => ({ naam: gem.get(g).opNaam.has(n || label) ? n || label : undefined, g, label })), al = new Set([...PARKEN, ...STRAND].map(x => x[0]).concat(STEDEN.map(x => x.l)));
+  return groepen = { steden: STEDEN.filter(x => gem.has(x.g)).map(stadItem), wadden: lijst("wadden").items, strand: los(STRAND), uitjes: lijst("uitjes").items.filter(i => !al.has(i.label)), parken: los(PARKEN) };
+}
+const aanGetikt = it => it.naam ? heeftPlaats(it.g, it.naam) : geweest(it.g);
+const groepChips = k => { const l = startGroepen()[k]; return `<div class="chips">${l.map((it, i) => `<button class="chip" aria-pressed="${aanGetikt(it)}" data-a="stili" data-l="${k}" data-v="${i}" data-k="si${k}${i}">${e(it.label)}</button>`).join("")}</div>`; };
+const groepKop = (k, t) => { const l = startGroepen()[k], alles = l.every(aanGetikt); return `<div class="groepkop"><h3>${t}</h3><button class="tekst" data-a="groep" data-v="${k}" data-k="gr${k}">${alles ? "Geen" : "Allemaal"}</button></div>${groepChips(k)}`; };
+const woonde = () => (start.length ? start : prof.thuis ? [prof.thuis] : []).map(x => gem.get(x.g)?.opNaam.get(x.n)).filter(Boolean);
+const omgeving = () => { const th = woonde(); return th.length ? G.map(g => ({ g, d: Math.min(...th.map(t => afstand(t, g))) })).sort((a, b) => a.d - b.d) : []; };
+const vast = (terugNaar, tekst, naarStap) => `<div class="vast"><strong aria-live="polite">${mv(alleG().length, "gemeente", "gemeenten")}</strong>${terugNaar ? `<button class="tekst" data-a="stap" data-v="${terugNaar}">Terug</button>` : ""}<button class="knop" data-a="stap" data-v="${naarStap}">${tekst}</button></div>`;
 function begin() {
-  const st = ui.stap || 1, stip = `<div class="stappen" aria-label="Stap ${st} van 3">${[1, 2, 3].map(i => `<i class="${i <= st ? "aan" : ""}"></i>`).join("")}</div>`;
-  if (!start.length && prof.thuis) start = [prof.thuis];
-  if (st === 1) return `${oudeKaart()}${stip}<h2>Waar heb je gewoond?</h2><p class="stil">Je huidige woonplaats eerst. Die krijgt een huisje op de kaart.</p>${start.length ? `<div class="chips">${start.map((x, i) => `<button class="chip" aria-pressed="true" data-a="startweg" data-v="${i}" aria-label="${e(x.n)} weghalen">${e(x.n)} ×</button>`).join("")}</div>` : ""}${kiezer("start", start.length ? "Nog een plaats" : "Zoek je woonplaats")}<div class="rij" style="margin-top:12px"><button class="knop" data-a="stap" data-v="2">${start.length ? "Verder" : "Overslaan"}</button><button class="tekst" data-a="stap" data-v="0">Zelf aantikken op de kaart</button></div>`;
+  const st = Math.min(ui.stap || 1, 5); if (!start.length && prof.thuis) start = [prof.thuis];
+  const kop = t => `<div class="stapkop"><span>Stap ${st} van 4</span><button class="tekst" data-a="stap" data-v="5">Later doen</button></div><div class="stappen" aria-hidden="true">${[1, 2, 3, 4].map(i => `<i class="${i <= st ? "aan" : ""}"></i>`).join("")}</div><h2>${t}</h2>`;
+  if (st === 1) return `${oudeKaart()}${kop("Waar heb je gewoond?")}<p class="stil">Vier korte vragen, eenmalig. Je huidige woonplaats eerst. Voeg daarna toe waar je opgroeide, studeerde of werkte: hoe meer plaatsen, hoe sneller je kaart vol is.</p>
+    ${start.length ? `<div class="chips">${start.map((x, i) => `<button class="chip" aria-pressed="true" data-a="startweg" data-v="${i}" aria-label="${e(x.n)} weghalen">${e(x.n)} ×</button>`).join("")}</div>` : ""}${kiezer("start", start.length ? "Nog een plaats" : "Zoek je woonplaats")}
+    ${start.length ? "" : `<div class="ofzo">${KOP ? KOP.alAccount() : ""}<button class="tekst" data-a="ga" data-v="meer">Google Maps-tijdlijn of back-up inlezen</button></div>`}${vast(0, start.length ? "Verder" : "Overslaan", 2)}`;
   if (st === 2) {
-    const th = start.map(x => gem.get(x.g).opNaam.get(x.n)).filter(Boolean);
-    const bij = (th.length ? G.map(g => ({ g, d: Math.min(...th.map(t => afstand(t, g))) })).sort((a, b) => a.d - b.d).slice(0, 26).map(x => x.g) : LIJSTJES[2].items.map(i => gem.get(i.g)));
-    return `${stip}<h2>${th.length ? "Welke buurgemeenten ken je?" : "In welke hoofdsteden was je?"}</h2><p class="stil">Tik aan wat je hebt gezien. De kaart kleurt mee.</p><div class="chips">${bij.sort((a, b) => nl(a.n, b.n)).map(g => `<button class="chip" aria-pressed="${geweest(g.id)}" data-a="stilg" data-v="${g.id}" data-k="sg${g.id}">${e(g.n)}</button>`).join("")}</div><div class="rij" style="margin-top:14px"><button class="knop" data-a="stap" data-v="3">Verder</button><button class="tekst" data-a="stap" data-v="1">Terug</button></div>`;
+    const l = omgeving(); if (!l.length) return `${kop("In welke provinciehoofdsteden was je?")}<div class="chips">${LIJSTJES[2].items.map((it, i) => `<button class="chip" aria-pressed="${aanGetikt(it)}" data-a="stilh" data-v="${i}" data-k="sh${i}">${e(it.label)}</button>`).join("")}</div>${vast(1, "Verder", 3)}`;
+    const toon = Math.max(30, l.filter(x => x.d <= ring.km).length) + ui.ruim;
+    return `${kop("Wat ken je in de buurt?")}<p class="stil">Vink een hele straal aan en tik weg waar je nooit was.</p>
+      <div class="keuze vier" role="group" aria-label="Alles binnen een straal">${[10, 20, 30, 45].map(km => `<button data-a="ring" data-v="${km}" data-k="ri${km}" aria-pressed="${ring.km === km}">${km} km<small>${l.filter(x => x.d <= km).length}</small></button>`).join("")}</div>
+      <div class="chips" style="margin-top:12px">${l.slice(0, toon).map(({ g }) => `<button class="chip" aria-pressed="${geweest(g.id)}" data-a="stilg" data-v="${g.id}" data-k="sg${g.id}">${e(g.n)}</button>`).join("")}</div><button class="tekst" data-a="ruimer" data-k="ru">Verder weg tonen</button>${vast(1, "Verder", 3)}`;
   }
-  return `${stip}<h2>Waar ben je ooit een dag geweest?</h2>${["uitjes", "wadden", "hoofdsteden"].map(id => { const l = LIJSTJES.find(x => x.id === id); return `<h3>${l.titel}</h3><div class="chips">${l.items.map((it, i) => `<button class="chip" aria-pressed="${itemKlaar(it)}" data-a="stili" data-l="${id}" data-v="${i}" data-k="si${id}${i}">${e(it.label)}</button>`).join("")}</div>`; }).join("")}<div class="rij" style="margin-top:14px"><button class="knop" data-a="stap" data-v="0">Naar mijn kaart</button><button class="tekst" data-a="stap" data-v="2">Terug</button></div>`;
+  if (st === 3) return `${kop("In welke steden was je?")}${groepKop("steden", "Bekende steden")}${vast(2, "Verder", 4)}`;
+  if (st === 4) return `${kop("En op vakantie of een dagje uit?")}${groepKop("wadden", "Waddeneilanden")}${groepKop("strand", "Strand")}${groepKop("parken", "Parken en natuur")}${groepKop("uitjes", "Bekende uitjes")}${vast(3, "Klaar", 5)}`;
+  const n = alleG().length, pv = PROV.filter(p => G.some(g => g.p === p && geweest(g.id))).length;
+  return `<h2 style="margin-top:18px">${n ? "Je begin staat op de kaart" : "Je kaart is nog leeg"}</h2>${n ? `<div class="trio twee"><div style="background:${K.oranje}"><b>${n}</b>van ${G.length} gemeenten</div><div style="background:${K.geel}"><b>${pv}</b>van 12 provincies</div></div>` : ""}
+    <p>${n ? `Mis je nog iets? Tik de rest aan op de kaart.${smal.matches ? " De provincies staan onderin, zo hoef je weinig te zoomen." : ""}` : "Tik op de kaart aan waar je bent geweest."}</p>
+    <button class="knop breed" data-a="stap" data-v="0" data-snel="1">${n ? "Rest aantikken op de kaart" : "Aantikken op de kaart"}</button>
+    ${KOP ? KOP.eind() : ""}<button class="knop licht breed" data-a="stap" data-v="0">Naar mijn kaart</button>`;
 }
 
-/* één gemeente */
+/* één gemeente, op een telefoon eerst klein onder de kaart */
+function kaartje() {
+  const g = gem.get(ui.sel), r = rec(g.id);
+  return `<div class="kaartje"><div class="rij"><h2 class="kom">${e(g.n)}</h2><span class="stil">${g.p}</span><button class="sluit" data-a="ga" data-v="${ui.tab}" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  ${statusKeuze(r)}<button class="tekst" data-a="blad" data-v="vol">${r.p.length ? `${e(namen(r.p.slice(0, 2)))}${r.p.length > 2 ? ` en ${r.p.length - 2} meer` : ""}. Wijzigen` : "Plaatsen en datum toevoegen"}</button></div>`;
+}
+const statusKeuze = r => `<div class="keuze" role="group" aria-label="Status">${[["", "Nog niet"], ["w", "Wil ik heen"], ["g", "Geweest"]].map(([v, l]) => `<button data-a="status" data-v="${v}" data-k="st${v}" aria-pressed="${r.s === v}">${l}</button>`).join("")}</div>`;
 function gemeente() {
   const g = gem.get(ui.sel), r = rec(g.id), t = plat(ui.pf), buurt = g.plaatsen.filter(p => !p.kern).length;
   return `${terugKnop(ui.prov ? "provincie-" + docId(ui.prov).slice(2) : ui.tab, tabTitel[ui.tab])}
   <div class="rij">${V[g.id] ? vlag(g.id, "groot") : ""}<h2 class="kom">${e(g.n)}</h2></div><button class="tekst provk" data-a="ga" data-v="provincie-${docId(g.p).slice(2)}">${vlag(g.p)}${g.p}</button>
-  <div class="keuze" role="group" aria-label="Status">${[["", "Nog niet"], ["w", "Wil ik heen"], ["g", "Geweest"]].map(([v, l]) => `<button data-a="status" data-v="${v}" data-k="st${v}" aria-pressed="${r.s === v}">${l}</button>`).join("")}</div>
+  ${statusKeuze(r)}
   <h3>In welke plaatsen was je?</h3>
   ${g.plaatsen.length > 24 ? `<input id="pf" type="search" placeholder="Zoek in ${e(g.n)}" aria-label="Zoek in ${e(g.n)}" value="${e(ui.pf)}" autocomplete="off" style="margin-bottom:10px">` : ""}
   <div class="chips" id="plaatsen">${plaatsChips()}</div>
@@ -629,17 +681,20 @@ function teken(bron) {
   if (!G.length) return;
   const el = $("#inhoud"), act = document.activeElement, inEl = el.contains(act);
   const titel = KOP?.titel() || "Toerist in\neigen land"; if ($("#bord h1").innerText !== titel) { $("#bord h1").textContent = titel; $("#bord").classList.toggle("gedeeld", !!ui.kaart); }
-  $("#stand").textContent = klaar && ui.per ? standPer() : klaar ? `${alleG().length} van ${G.length} gemeenten` : `${G.length} gemeenten`;
+  $("#stand").textContent = klaar && ui.per ? standPer() : klaar && ui.snel && smal.matches ? mv(alleG().length, "gemeente", "gemeenten") : klaar ? `${alleG().length} van ${G.length} gemeenten` : `${G.length} gemeenten`;
   const n = telP(); vulPeriode();
   $("#sleutel").innerHTML = ui.met ? ui.zicht === "nieuw" ? `<span><i style="background:var(--geel)"></i>Nog nieuw${ui.km && thuisPlek() ? `, binnen ${ui.km} km` : ""}</span><span><i style="background:var(--half)"></i>Iemand was er al</span>` : "" : ui.per ? `<span><i style="background:var(--oranje)"></i>${ui.per === "12" ? "Afgelopen 12 maanden" : ui.per}</span><span><i style="background:var(--half)"></i>Andere jaren of zonder datum</span>` : klaar && !isLeeg() ? `<span><i style="background:var(--oranje)"></i>Geweest${n ? `, ${mv(n, "plaats", "plaatsen")}` : ""}</span>${alleW().length ? `<span><i style="background:var(--geel)"></i>Wil ik heen</span>` : ""}` : "";
   document.querySelectorAll("#nav button").forEach(b => b.dataset.v === ui.tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-  $("#snel").setAttribute("aria-pressed", ui.snel); $("#snel").textContent = ui.snel ? "Klaar met aantikken" : "Snel aantikken"; $("#groot").classList.toggle("om", $("#app").classList.contains("groot"));
+  $("#snel").setAttribute("aria-pressed", ui.snel); $("#snel").textContent = ui.snel ? smal.matches ? "Klaar" : "Klaar met aantikken" : "Snel aantikken";
+  const q = $("#zoek").value.trim(), st = inStart() && !q, ap = $("#app"); ap.classList.toggle("start", st); ap.classList.toggle("verg", !!met().length && ui.tab === "samen" && !ui.sel && !q); ap.classList.toggle("snel", ui.snel && smal.matches); ap.dataset.stap = st ? ui.stap || 1 : ""; $("#greep span").textContent = ui.blad === "laag" ? "Voortgang per provincie" : "";
+  const w = KOP?.wie(); $("#wie").hidden = !w; if (w) { $("#wie").textContent = w.t; $("#wie").className = w.k; $("#wie").setAttribute("aria-label", w.l); $("#wie").toggleAttribute("aria-current", ui.tab === "account" && !ui.sel); }
+  document.querySelectorAll("#springer button").forEach(b => { if (b.dataset.v) { const l = G.filter(g => g.p === b.dataset.v); b.lastChild.textContent = `${l.filter(g => geweest(g.id)).length}/${l.length}`; } });
   plan();
   if (bron === "extern" && inEl && /INPUT|TEXTAREA|SELECT/.test(act.tagName) && act.type !== "checkbox") { uitgesteld = true; return; }
   uitgesteld = false;
-  const top = el.scrollTop, sleutel = inEl && (act.id ? "#" + CSS.escape(act.id) : act.dataset.k ? `[data-k="${CSS.escape(act.dataset.k)}"]` : null), q = $("#zoek").value.trim();
+  const top = el.scrollTop, sleutel = inEl && (act.id ? "#" + CSS.escape(act.id) : act.dataset.k ? `[data-k="${CSS.escape(act.dataset.k)}"]` : null);
   const cur = inEl && act.selectionStart != null ? act.selectionStart : null;
-  el.innerHTML = (q ? zoekScherm(q) : ui.sel ? gemeente() : ui.datums ? datumScherm() : ui.prov ? provincie() : schermen[ui.tab]()) + voet();
+  el.innerHTML = (q ? zoekScherm(q) : ui.sel ? smal.matches && ui.blad === "kaart" ? kaartje() : gemeente() : ui.datums ? datumScherm() : ui.prov ? provincie() : schermen[ui.tab]()) + (st || smal.matches && ui.sel && ui.blad === "kaart" ? "" : voet());
   el.scrollTop = top;
   if (sleutel) { const f = el.querySelector(sleutel); if (f) { f.focus({ preventScroll: true }); if (cur != null) try { f.setSelectionRange(cur, cur); } catch {} } }
 }
@@ -720,23 +775,28 @@ function importScherm() {
 function zetPer(v) { ui.per = v || null; ui.beeld = null; if (ui.per) ui.met = null; teken(); }
 const conceptDatum = d => { const [j = "", m = "", g = ""] = (d || "").split("-"); return { j, m, d: g }; };
 const acties = {
-  tab: v => { ui.wis = false; ui.stap = 0; $("#app").classList.remove("groot"); naar(v); }, ga: v => naar(v), open,
+  tab: v => { ui.wis = false; ui.stap = 0; if (ui.met) { ui.met = null; toonHeel(); } if (smal.matches && v === "kaart" && location.hash === "#kaart" && ui.blad === "laag") { zetBlad("half"); return teken(); } naar(v); }, ga: v => naar(v),
+  open: v => { ui.hoe = $("#zoek").value ? "kaart" : "vol"; $("#zoek").blur(); open(v); }, blad: v => { zetBlad(v); teken(); $("#inhoud").scrollTop = 0; }, spring: v => v ? zoomOp(G.filter(g => g.p === v), .04) : toonHeel(),
   zoom: v => heel && (v === "heel" ? toonHeel() : schaal(v === "in" ? 1.6 : 1 / 1.6)),
-  groot: () => { $("#app").classList.toggle("groot"); teken(); }, snel: () => { ui.snel = !ui.snel; teken(); if (ui.snel) meld(ui.per ? `Wat je aantikt komt in je logboek bij ${ui.per === "12" ? vandaag().slice(0, 4) : ui.per}.` : "Tik gemeenten aan om ze te kleuren."); },
+  snel: () => { ui.snel = !ui.snel; if (!ui.snel) $("#melding").hidden = true; if (ui.sel) naar("kaart"); teken(); if (smal.matches) { heel = pasHeel(); const p = ui.snel && prof.thuis && gem.get(prof.thuis.g)?.p; p ? zoomOp(G.filter(g => g.p === p), .04) : toonHeel(); } if (ui.snel) meld(ui.per ? `Wat je aantikt komt in je logboek bij ${ui.per === "12" ? vandaag().slice(0, 4) : ui.per}.` : "Tik gemeenten aan om ze te kleuren."); },
   terugdraaien: draaiTerug,
   status: v => { if (rec(ui.sel).s !== v) zetStatus(ui.sel, v, v !== ""); }, wil: v => zetStatus(v, "w"),
   vinkg: v => zetStatus(v, geweest(v) ? "" : "g"), stilg: v => zetStatus(v, geweest(v) ? "" : "g", true),
   plaats: v => zetPlaats(ui.sel, v, true), zplaats: (v, d) => zetPlaats(v, d.n),
-  item: v => zetItem(LIJSTJES.find(l => l.id === ui.lijst).items[v]), stili: (v, d) => zetItem(LIJSTJES.find(l => l.id === d.l).items[v], true),
+  item: v => zetItem(LIJSTJES.find(l => l.id === ui.lijst).items[v]), stili: (v, d) => zetItem(startGroepen()[d.l][v], true), stilh: v => zetItem(LIJSTJES[2].items[v], true),
+  groep: v => { const l = startGroepen()[v], uit = l.every(aanGetikt), n = {}; for (const it of l) { const r = n[it.g] || rec(it.g); n[it.g] = uit ? { ...r, p: r.p.filter(x => x !== it.naam) } : { ...r, s: "g", p: it.naam ? [...new Set([...r.p, it.naam])] : r.p }; if (uit && !n[it.g].p.length && !r.b.length && !start.some(x => x.g === it.g)) n[it.g] = { ...LEEG }; } wijzig(n, ""); },
+  /* een hele straal om je woonplaatsen aan- of uitvinken; wat je zelf al invulde blijft staan */
+  ring: v => { const km = ring.km === +v ? 0 : +v, wil = omgeving().filter(x => x.d <= km).map(x => x.g.id), n = {}; for (const i of ring.ids) if (!wil.includes(i) && !rec(i).p.length && !rec(i).b.length) n[i] = { ...LEEG }; const oud = ring.ids.filter(i => wil.includes(i)); for (const i of wil) if (!geweest(i) && !oud.includes(i)) { n[i] = { ...rec(i), s: "g" }; oud.push(i); } ring = { km, ids: oud }; Object.keys(n).length ? wijzig(n, "") : teken(); },
+  ruimer: () => { ui.ruim += 30; teken(); },
   buurt: () => { ui.buurt = !ui.buurt; teken(); }, jaar: v => zetPer(ui.per === v ? null : v), alles: () => zetPer(null),
   eerder: v => { const r = rec(ui.sel); wijzig({ [ui.sel]: { ...r, t: r.t || vandaag(), e: v === "1" } }, v === "1" ? "Telt niet mee in een jaar" : `Telt mee in ${(r.t || vandaag()).slice(0, 4)}`); },
   injaar: v => { const r = rec(ui.sel); wijzig({ [ui.sel]: { ...r, s: "g", b: [...r.b, { i: uid(), p: r.p.length === 1 ? r.p[0] : "", d: v, t: "" }] } }, `${gem.get(ui.sel).n} staat in je logboek bij ${v}`); },
   nieuwbezoek: () => { if (!magNog()) return; const r = rec(ui.sel); ui.concept = { i: "", p: r.p.length === 1 ? r.p[0] : "", j: "", m: "", d: "", t: "" }; teken(); $("#bezoek").scrollIntoView({ block: "nearest" }); $("#bp").focus({ preventScroll: true }); },
-  bewerk: (v, d) => { const b = v ? rec(d.g).b.find(x => x.i === v) : { i: "", p: rec(d.g).p.length === 1 ? rec(d.g).p[0] : "", d: rec(d.g).t, t: "" }; if (!b) return; open(d.g); setTimeout(() => { ui.concept = { i: b.i, p: b.p, t: b.t, ...conceptDatum(b.d) }; teken(); $("#bezoek")?.scrollIntoView({ block: "center" }); }, 30); },
+  bewerk: (v, d) => { ui.hoe = "vol"; const b = v ? rec(d.g).b.find(x => x.i === v) : { i: "", p: rec(d.g).p.length === 1 ? rec(d.g).p[0] : "", d: rec(d.g).t, t: "" }; if (!b) return; open(d.g); setTimeout(() => { ui.concept = { i: b.i, p: b.p, t: b.t, ...conceptDatum(b.d) }; teken(); $("#bezoek")?.scrollIntoView({ block: "center" }); }, 30); },
   vandaag: () => { Object.assign(ui.concept, conceptDatum(vandaag())); teken(); }, formweg: () => { ui.concept = null; teken(); },
   bezoekweg: () => { const r = rec(ui.sel), i = ui.concept.i; ui.concept = null; wijzig({ [ui.sel]: { ...r, b: r.b.filter(b => b.i !== i) } }, "Bezoek verwijderd"); },
   verras: () => { const l = G.filter(g => !rec(g.id).s && g.id !== ui.tip?.g); if (!l.length) return meld("Je hebt alles al gezien of op je verlanglijst staan."); const g = l[Math.random() * l.length | 0], k = g.plaatsen.filter(p => p.kern); ui.tip = { g: g.id, n: k[Math.random() * k.length | 0].n }; teken(); zoomOp([g], .36); },
-  met: v => { ui.met = v ? [v] : null; ui.per = null; ui.zicht = "wie"; ui.meerTips = false; toonHeel(); teken(); $("#inhoud").scrollTop = 0; },
+  met: v => { ui.met = v ? [v] : null; ui.per = null; ui.zicht = "wie"; ui.meerTips = false; zetBlad(v ? "half" : "vol"); toonHeel(); teken(); $("#inhoud").scrollTop = 0; },
   nieuwmet: v => { acties.met(v); acties.zicht("nieuw"); }, zicht: v => { ui.zicht = v; teken(); }, km: v => { ui.km = +v; ui.meerTips = false; teken(); }, meertips: () => { ui.meerTips = true; teken(); },
   metbij: v => { ui.met = ui.met.includes(v) ? ui.met.filter(i => i !== v) : [...ui.met, v]; if (!ui.met.length) ui.met = null; teken(); },
   wens: v => zetStatus(v, rec(v).s === "w" ? "" : "w"),
@@ -752,14 +812,14 @@ const acties = {
     $("#" + id)?.focus();
   },
   startweg: v => { const x = start.splice(v, 1)[0], r = rec(x.g), p = r.p.filter(n => n !== x.n); wijzig({ [x.g]: { ...r, p, s: p.length || r.b.length ? r.s : "" } }, "", +v === 0 ? { thuis: start[0] || null } : null); },
-  stap: v => { if (!magNog()) return; ui.stap = +v; if (!+v) { prof = { ...prof, klaar: true }; bewaar([], true); toonHeel(); } else if (+v === 2 && start.length) zoomOp(start.map(x => gem.get(x.g)), .38); else toonHeel(); teken(); $("#inhoud").scrollTop = 0; $("#inhoud").focus({ preventScroll: true }); },
-  startvragen: () => { ui.stap = 1; naar("kaart"); },
+  stap: (v, d) => { if (!magNog()) return; ui.stap = +v; ui.ruim = 0; if (!+v || +v === 5) { if (!prof.klaar) { prof = { ...prof, klaar: true }; bewaar([], true); } toonHeel(); } else if (+v === 2 && start.length) zoomOp(start.map(x => gem.get(x.g)), .38); else toonHeel(); zetBlad("laag"); teken(); $("#inhoud").scrollTop = 0; $("#inhoud").focus({ preventScroll: true }); if (d?.snel) { if (!ui.snel) acties.snel(); } },
+  startvragen: () => { ui.stap = 1; ring = { km: 0, ids: [] }; naar("kaart"); },
   impweg: v => { const w = ui.imp.weg; w.includes(v) ? w.splice(w.indexOf(v), 1) : w.push(v); teken(); }, impnee: () => { ui.imp = null; teken(); },
-  impja: () => { const n = {}; for (const [i, r] of Object.entries(ui.imp.uit)) if (!ui.imp.weg.includes(i)) n[i] = voegSamen(rec(i), r); const p = ui.imp.prf, x = { klaar: true }; if (p?.thuis && !prof.thuis && gem.get(p.thuis.g)?.opNaam.has(p.thuis.n)) x.thuis = { n: p.thuis.n, g: p.thuis.g }; if (p?.naam && !prof.naam) x.naam = String(p.naam).slice(0, 40); ui.imp = null; ui.vroeger = true; wijzig(n, `${mv(Object.keys(n).length, "gemeente", "gemeenten")} toegevoegd`, x); ui.vroeger = false; toonHeel(); },
+  impja: () => { const n = {}; for (const [i, r] of Object.entries(ui.imp.uit)) if (!ui.imp.weg.includes(i)) n[i] = voegSamen(rec(i), r); const p = ui.imp.prf, x = { klaar: true }; if (p?.thuis && !prof.thuis && gem.get(p.thuis.g)?.opNaam.has(p.thuis.n)) x.thuis = { n: p.thuis.n, g: p.thuis.g }; if (p?.naam && !prof.naam) x.naam = String(p.naam).slice(0, 40); ui.imp = null; ui.vroeger = true; wijzig(n, `${mv(Object.keys(n).length, "gemeente", "gemeenten")} toegevoegd`, x); ui.vroeger = false; ui.stap = 0; naar("kaart"); toonHeel(); },
   overzetten: () => { const l = lees(); if (!l) return; const n = neemOver(l.g); for (const i in n) n[i] = voegSamen(rec(i), n[i]); if (wijzig(n, "Je kaart staat nu in je account", { thuis: prof.thuis || l.prof?.thuis || null, naam: prof.naam || l.prof?.naam || "", klaar: true })) { try { localStorage.removeItem(LS); } catch {} teken(); } },
   weggooien: () => { try { localStorage.removeItem(LS); } catch {} teken(); },
   wis: () => { ui.wis = true; teken(); }, wisniet: () => { ui.wis = false; teken(); },
-  wisecht: () => { ui.wis = false; start = []; const n = {}; for (const i in S) n[i] = { ...LEEG }; wijzig(n, "Alles gewist", { thuis: null, klaar: false, delen: false }); },
+  wisecht: () => { ui.wis = false; start = []; ring = { km: 0, ids: [] }; const n = {}; for (const i in S) n[i] = { ...LEEG }; wijzig(n, "Alles gewist", { thuis: null, klaar: false, delen: false }); },
 };
 document.addEventListener("click", ev => { const b = ev.target.closest("[data-a]"); if (b && !b.disabled) acties[b.dataset.a]?.(b.dataset.v, b.dataset); });
 document.addEventListener("input", ev => {
@@ -786,14 +846,23 @@ document.addEventListener("submit", ev => {
   if (wijzig({ [ui.sel]: { ...r, s: "g", p: c.p && !r.p.includes(c.p) ? [...r.p, c.p] : r.p, b: c.i ? r.b.map(x => x.i === c.i ? b : x) : [...r.b, b] } }, "Bezoek bewaard")) { ui.concept = null; teken(); }
 });
 document.addEventListener("keydown", ev => {
-  if (ev.target.id === "zoek" && ev.key === "Enter") { const r = zoek(ev.target.value, 1)[0]; if (r) { ev.target.blur(); open(r.g.id); } }
+  if (ev.target.id === "zoek" && ev.key === "Enter") { const r = zoek(ev.target.value, 1)[0]; if (r) { ev.target.blur(); ui.hoe = "kaart"; open(r.g.id); } }
   else if (ev.target.classList?.contains("kiezer") && ev.key === "Enter") { ev.preventDefault(); $(`#${ev.target.id}-uit .naam`)?.click(); }
   else if (ev.key === "Escape") { if ($("#zoek").value) { $("#zoek").value = ""; teken(); } else if (ui.sel && !ui.concept) naar(ui.tab); }
   else if (ev.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) { ev.preventDefault(); $("#zoek").focus(); }
 });
 $("#inhoud").addEventListener("focusout", () => setTimeout(() => { if (uitgesteld) teken("extern"); }, 0));
+/* het schuifblad: slepen aan de greep, of erop tikken */
+{ const gr = $("#greep"), pan = $("#paneel"); let y0 = null, h0, dy;
+  gr.addEventListener("pointerdown", ev => { y0 = ev.clientY; h0 = pan.offsetHeight; dy = 0; try { gr.setPointerCapture(ev.pointerId); } catch {} pan.classList.add("sleept"); });
+  gr.addEventListener("pointermove", ev => { if (y0 === null) return; dy = y0 - ev.clientY; if (Math.abs(dy) > 5) pan.style.height = Math.max(60, Math.min(vak.h, h0 + dy)) + "px"; });
+  const eind = ev => { if (y0 === null) return; y0 = null; pan.classList.remove("sleept"); const b = ui.blad, op = dy > 0;
+    let n; if (ev.type === "pointercancel") n = b; else if (Math.abs(dy) < 8) n = b === "laag" ? "half" : b === "kaart" ? "vol" : b === "vol" ? "half" : "laag"; else if (b === "kaart") n = op ? "vol" : Math.abs(dy) > 50 ? "dicht" : b; else { const f = pan.offsetHeight / vak.h + (Math.abs(dy) > 40 ? op ? .15 : -.15 : 0); n = f > .74 ? "vol" : f > .32 ? "half" : "laag"; }
+    if (ui.sel && (n === "laag" || n === "half" && b === "vol")) n = "kaart"; if (n === "dicht") { zetBlad(b); return naar(ui.tab); } zetBlad(n); teken(); };
+  gr.addEventListener("pointerup", eind); gr.addEventListener("pointercancel", eind); gr.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); zetBlad(ui.blad === "vol" ? "laag" : "vol"); teken(); } }); }
+smal.addEventListener("change", () => { zetBlad(ui.blad); teken(); });
 /* telefoon: tijdens typen maakt de kaart plaats voor het zoekresultaat */
-const smal = matchMedia("(max-width:660px)"), typveld = t => t.matches?.("#paneel input:not([type=checkbox]):not([type=file]):not([readonly]),#paneel textarea");
+const typveld = t => t.matches?.("#paneel input:not([type=checkbox]):not([type=file]):not([readonly]),#paneel textarea");
 document.addEventListener("focusin", ev => { if (smal.matches && typveld(ev.target)) { $("#app").classList.add("typt"); setTimeout(() => ev.target.isConnected && ev.target.id !== "zoek" && ev.target.scrollIntoView({ block: "center" }), 250); } });
 document.addEventListener("focusout", () => setTimeout(() => { if (!typveld(document.activeElement)) $("#app").classList.remove("typt"); }, 120));
 if (window.visualViewport) { const pas = () => { if (visualViewport.scale > 1.01) return; const h = visualViewport.height; document.documentElement.style.height = innerHeight - h > 80 ? h + "px" : ""; if (document.documentElement.style.height) scrollTo(0, 0); }; visualViewport.addEventListener("resize", pas); visualViewport.addEventListener("scroll", pas); }
@@ -813,12 +882,13 @@ async function begint(bewaard) {
     for (const [n, gid, , , k, al] of extra) if (k) gem.get(FUSIES[gid] || gid).opNaam.get(n)?.z.push(...al.map(plat));   // Friese en andere namen
     G.forEach(x => x.plaatsen.sort((a, b) => b.kern - a.kern || nl(a.n, b.n)));
   } catch { $("#inhoud").innerHTML = `<h2>De kaart laadt niet</h2><p class="stil">Controleer je verbinding en open de pagina opnieuw.</p>`; $("#stand").textContent = "Geen verbinding"; return; }
+  $("#springer").innerHTML = `<button data-a="spring" data-v="">Heel Nederland</button>${PROV.map(p => `<button data-a="spring" data-v="${p}">${p} <small></small></button>`).join("")}`;
   kleuren(); bouwKaart(); meet(); new ResizeObserver(meet).observe($("#veld"));
   const verf = () => { kleuren(); plan(); }; matchMedia("(prefers-color-scheme:dark)").addEventListener("change", verf); new MutationObserver(verf).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   document.fonts?.ready.then(() => { G.forEach(x => { x.tb = 0; }); plan(); });
   const c = ui.concept, pf = ui.pf; route(); if (bewaard?.ui) { ui.concept = c; ui.pf = pf; teken(); }
   if (window.ToeristKoppeling) KOP = window.ToeristKoppeling({
-    $, e, mv, meld, teken, naar, kopieer, neemStand, naarLokaal, lees, kaartLijst, acties, bewaar, toonHeel, neemOver, voegSamen, wijzig, namen, gem, rec,
+    $, e, mv, meld, teken, zichtUitleg, naar, kopieer, neemStand, naarLokaal, lees, kaartLijst, acties, bewaar, toonHeel, neemOver, voegSamen, wijzig, namen, gem, rec,
     toonStand: bron => { S = neemOver(bron); terug = null; ui.per = null; ui.met = null; fades.clear(); sync = KOP.syncTekst(); $("#melding").hidden = true; toonHeel(); }, zetProf: p => { if (!profVuil && p) prof = JSON.parse(JSON.stringify(p)); },
     spoelLeeg: async () => { clearTimeout(spoel); for (let n = 0; n < 40 && (spoelt || vuil.size || profVuil); n++) { if (!spoelt) { await spoelDoor(); if (vuil.size) break; } else await wacht(150); } return !vuil.size && !bezig.size; },
     hervat: (g, p) => { for (const [i, r] of Object.entries(neemOver(g))) S[i] = r; for (const i in g) if (gem.has(i) && !schoon(g[i]).s) delete S[i]; if (p) prof = { ...prof, ...p }; bewaar(Object.keys(g).filter(i => gem.has(i)), !!p); teken(); },

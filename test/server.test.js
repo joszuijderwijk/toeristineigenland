@@ -43,6 +43,16 @@ test("gegevens overleven een herstart en de back-up is leesbaar", async () => {
   p.kill(); await new Promise(r => p.once("exit", r)); await start(); assert.ok((await jos("GET", "ik")).g.utrecht);
   const f = path.join(map, "kopie.db"); execFileSync(process.execPath, [hoofd, "backup", f], { env: omg }); const { DatabaseSync } = require("node:sqlite"), d = new DatabaseSync(f); assert.equal(d.prepare("SELECT count(*) n FROM gebruiker").get().n, 2); d.close();
 });
+test("uitnodiging op naam: één keer te gebruiken, zichtbaar en in te trekken", async () => {
+  const a = mens(), b = mens(), c = mens(); for (const m of [a, b, c]) await m("POST", "gast", {}); await a("POST", "kaart", { g: { goes: { s: "g" } }, profiel: { naam: "An" } });
+  assert.equal((await vreemd("POST", "nodig", { voor: "Bo" })).st, 401); assert.equal((await a("POST", "nodig", { voor: " " })).st, 400);
+  const { code } = await a("POST", "nodig", { voor: "Bo" }); let i = await a("GET", "ik"); assert.deepEqual(i.wacht, [{ code, voor: "Bo", geopend: false }]); assert.equal(i.deelcode, null);
+  await a("GET", "kijk?code=" + code); assert.equal((await a("GET", "ik")).wacht[0].geopend, false); const k = await b("GET", "kijk?code=" + code); assert.deepEqual([k.naam, k.voor, k.g], ["An", "Bo", ["goes"]]);
+  const m = i.merk; i = await a("GET", "ik?merk=" + m); assert.equal(i.wacht[0].geopend, true); await b("POST", "nodigweg", { code }); assert.equal((await a("GET", "ik")).wacht.length, 1);
+  assert.equal((await b("POST", "vriend", { code })).st, 200); i = await a("GET", "ik"); assert.deepEqual([i.wacht.length, i.vrienden.length], [0, 1]);
+  assert.equal((await c("GET", "kijk?code=" + code)).st, 404); assert.equal((await c("POST", "vriend", { code })).st, 404);
+  const n = (await a("POST", "nodig", { voor: "Cé" })).code; await a("POST", "nodigweg", { code: n }); assert.equal((await c("GET", "kijk?code=" + n)).st, 404);
+});
 test("bestanden, veiligheidskoppen en te grote verzoeken", async () => {
   for (const u of ["/", "/met/abcdefghjkmn", "/app.js", "/privacy", "/gezond"]) assert.equal((await fetch(B + u)).status, 200, u);
   for (const u of ["/../server.js", "/%2e%2e/server.js", "/data/toerist.db", "/api/niets", "/api/constructor"]) assert.equal((await fetch(B + u)).status, 404, u);
@@ -74,4 +84,13 @@ test("raden van wachtwoorden wordt afgeremd", async () => { const m = mens(); le
 test("account verwijderen wist alles", async () => {
   assert.equal((await jos("POST", "verwijderen", { ww: "fout" })).st, 403); assert.equal((await jos("POST", "verwijderen", { ww: "heel nieuw wachtwoord" })).st, 200);
   const uit = execFileSync(process.execPath, [hoofd, "gebruikers"], { env: omg }).toString(); assert.ok(!uit.includes("jos") && uit.includes("els"));
+});
+test("Umami staat standaard uit en is met twee instellingen aan te zetten", async () => {
+  const los = await fetch(B + "/"); assert.ok(!(await los.text()).includes("meting.js")); assert.match(los.headers.get("content-security-policy"), /connect-src 'self';/); assert.match(await (await fetch(B + "/privacy")).text(), /geen statistieken/);
+  const m2 = fs.mkdtempSync(path.join(os.tmpdir(), "toerist-")), U = `http://localhost:${POORT + 2000}`, proef = async (e, f) => { const q = spawn(process.execPath, [hoofd], { env: { ...omg, POORT: POORT + 2000, DATA: m2, SITE: U, ...e }, stdio: ["ignore", "pipe", "ignore"] }); try { await new Promise(r => q.stdout.once("data", r)); await f(); } finally { q.kill(); await new Promise(r => q.once("exit", r)); } };
+  try {
+    await proef({ UMAMI_URL: "https://stats.voorbeeld.nl/script.js", UMAMI_ID: "52dd-ab" }, async () => { const r = await fetch(U + "/met/abcdefghjkmn"), t = await r.text(), k = r.headers.get("content-security-policy"), v = await (await fetch(U + "/privacy")).text();
+      assert.match(t, /src="https:\/\/stats\.voorbeeld\.nl\/script\.js" data-website-id="52dd-ab" data-auto-track="false"/); assert.match(k, /script-src 'self' https:\/\/stats\.voorbeeld\.nl;/); assert.match(k, /connect-src 'self' https:\/\/stats\.voorbeeld\.nl;/); assert.match(v, /Umami, op stats\.voorbeeld\.nl/); assert.ok(!v.includes("{{")); });
+    await proef({ UMAMI_URL: "https://stats.voorbeeld.nl", UMAMI_ID: '"><script>' }, async () => assert.ok(!(await (await fetch(U + "/")).text()).includes("umami")));
+  } finally { fs.rmSync(m2, { recursive: true, force: true }); }
 });

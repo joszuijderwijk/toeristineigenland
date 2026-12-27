@@ -7,6 +7,8 @@ services:
       BEHEERDER: ${BEHEERDER:-}
       REGISTREREN: ${REGISTREREN:-open}
       GASTEN: ${GASTEN:-}
+      UMAMI_URL: ${UMAMI_URL:-}
+      UMAMI_ID: ${UMAMI_ID:-}
     volumes:
       - gegevens:/data
     # alleen bereikbaar vanaf deze machine, een eigen proxy verwijst hiernaar

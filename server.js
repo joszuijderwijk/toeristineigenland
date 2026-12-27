@@ -8,7 +8,9 @@
    PROXY          1 als er een proxy (Caddy, nginx) voor staat, zodat bezoekersadressen kloppen
    BEHEERDER      naam en e-mailadres voor de privacypagina
    REGISTREREN    open (standaard), dicht, of een zelfgekozen uitnodigingscode
-   GASTEN         1 of 0: mag iemand zonder account zijn kaart in een sessie bewaren. Standaard 1 als registreren open is */
+   GASTEN         1 of 0: mag iemand zonder account zijn kaart in een sessie bewaren. Standaard 1 als registreren open is
+   UMAMI_URL      adres van het script van je eigen Umami, bijv. https://stats.voorbeeld.nl/script.js. Leeg: geen statistieken
+   UMAMI_ID       de website-id uit Umami */
 "use strict";
 process.removeAllListeners("warning");
 process.on("warning", w => { if (w.name !== "ExperimentalWarning") console.warn(w.message); });
@@ -34,7 +36,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS samenkaart (id TEXT PRIMARY KEY, naam TEXT N
 CREATE TABLE IF NOT EXISTS samenlid (kaart TEXT NOT NULL REFERENCES samenkaart ON DELETE CASCADE, gebruiker INTEGER NOT NULL REFERENCES gebruiker ON DELETE CASCADE, sinds INTEGER NOT NULL, PRIMARY KEY (kaart, gebruiker)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS samengemeente (kaart TEXT NOT NULL REFERENCES samenkaart ON DELETE CASCADE, id TEXT NOT NULL, status TEXT NOT NULL, plaatsen TEXT NOT NULL, bezoeken TEXT NOT NULL, gewijzigd INTEGER NOT NULL,
   door INTEGER REFERENCES gebruiker ON DELETE SET NULL, PRIMARY KEY (kaart, id)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS samenlid_g ON samenlid(gebruiker); CREATE INDEX IF NOT EXISTS samengemeente_d ON samengemeente(door);`);
+CREATE TABLE IF NOT EXISTS uitnodiging (code TEXT PRIMARY KEY, van INTEGER NOT NULL REFERENCES gebruiker ON DELETE CASCADE, voor TEXT NOT NULL, gemaakt INTEGER NOT NULL, geopend INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS uitnodiging_v ON uitnodiging(van); CREATE INDEX IF NOT EXISTS samenlid_g ON samenlid(gebruiker); CREATE INDEX IF NOT EXISTS samengemeente_d ON samengemeente(door);`);
 /* kolommen die er later bij kwamen */
 for (const [t, k, d] of [["gebruiker", "gast", "INTEGER NOT NULL DEFAULT 0"], ["gebruiker", "gezien", "INTEGER NOT NULL DEFAULT 0"], ...["gemeente", "samengemeente"].flatMap(t => [[t, "ingevoerd", "TEXT NOT NULL DEFAULT ''"], [t, "eerder", "INTEGER NOT NULL DEFAULT 0"], [t, "v", "INTEGER NOT NULL DEFAULT 1"]])])
   if (!db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === k)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${k} ${d}`);
@@ -103,8 +106,9 @@ const vrienden = id => alle("SELECT u.* FROM vriend v JOIN gebruiker u ON u.id =
 const merk = id => alle("SELECT u.id, u.versie FROM vriend v JOIN gebruiker u ON u.id = CASE WHEN v.a=?1 THEN v.b ELSE v.a END WHERE v.a=?1 OR v.b=?1", id).map(x => x.id + "." + x.versie).join();
 const leden = k => alle("SELECT u.* FROM samenlid l JOIN gebruiker u ON u.id=l.gebruiker WHERE l.kaart=? ORDER BY l.sinds, u.id", k);
 const kaartenVan = id => alle("SELECT k.* FROM samenlid l JOIN samenkaart k ON k.id=l.kaart WHERE l.gebruiker=? ORDER BY k.gemaakt", id).map(k => ({ id: k.id, naam: k.naam, leden: leden(k.id).map(naamVan), n: een("SELECT count(*) n FROM samengemeente WHERE kaart=? AND status='g'", k.id).n, versie: k.versie }));
-const ik = u => { const samen = kaartenVan(u.id), uit = { in: true, id: "v" + u.id, gast: !!u.gast, naam: u.gast ? "" : u.naam, registreren: SOORT, profiel: JSON.parse(u.profiel), deelcode: u.deelcode, g: stand(u.id), vrienden: vrienden(u.id), samen };
-  return { ...uit, merk: hash(u.versie + "|" + (u.deelcode || "") + "|" + merk(u.id) + JSON.stringify(samen)).slice(0, 16) }; };
+const genodigd = id => alle("SELECT code, voor, geopend FROM uitnodiging WHERE van=? ORDER BY gemaakt", id).map(x => ({ ...x, geopend: !!x.geopend }));
+const ik = u => { const samen = kaartenVan(u.id), wacht = genodigd(u.id), uit = { in: true, id: "v" + u.id, gast: !!u.gast, naam: u.gast ? "" : u.naam, registreren: SOORT, profiel: JSON.parse(u.profiel), deelcode: u.deelcode, g: stand(u.id), vrienden: vrienden(u.id), wacht, samen };
+  return { ...uit, merk: hash(u.versie + "|" + (u.deelcode || "") + "|" + merk(u.id) + JSON.stringify([samen, wacht])).slice(0, 16) }; };
 const SOORT = REG === "open" ? "open" : REG === "dicht" ? "dicht" : "code";
 /* ---------- live: open verbindingen krijgen een seintje, de pagina haalt dan zelf de nieuwe stand op ---------- */
 const lijnen = new Set();
@@ -154,14 +158,16 @@ function neemMee(gast, naar) {
   if (!gast?.gast || gast.id === naar) return false; const g = stand(gast.id);
   schrijf(Object.entries(g).map(([i, x]) => [i, { ...x, v: 0 }]), naar);
   for (const v of alle("SELECT * FROM vriend WHERE a=?1 OR b=?1", gast.id)) { const x = v.a === gast.id ? v.b : v.a; if (x !== naar) doe("INSERT OR IGNORE INTO vriend VALUES (?,?,?)", Math.min(x, naar), Math.max(x, naar), v.sinds); }
-  doe("INSERT OR IGNORE INTO samenlid SELECT kaart, ?, sinds FROM samenlid WHERE gebruiker=?", naar, gast.id); doe("UPDATE samengemeente SET door=? WHERE door=?", naar, gast.id);
+  doe("INSERT OR IGNORE INTO samenlid SELECT kaart, ?, sinds FROM samenlid WHERE gebruiker=?", naar, gast.id); doe("UPDATE samengemeente SET door=? WHERE door=?", naar, gast.id); doe("UPDATE uitnodiging SET van=? WHERE van=?", naar, gast.id);
   doe("DELETE FROM gebruiker WHERE id=?", gast.id); optel(naar); return Object.keys(g).length > 0;
 }
 const optel = id => doe("UPDATE gebruiker SET versie=versie+1 WHERE id=?", id);
 const nodig = u => { if (!u) throw fout(401, "Log eerst in."); return u; };
 const uitnodiging = c => { const k = /^[a-z0-9]{12}$/.test(c || "") && een("SELECT * FROM samenkaart WHERE code=?", c); if (!k) throw fout(404, "Deze uitnodiging werkt niet meer. Vraag om een nieuwe."); return k; };
 function voegLid(k, g) { if (een("SELECT count(*) n FROM samenlid WHERE kaart=?", k).n >= 30) throw fout(400, "Er kunnen hooguit 30 mensen in een gedeelde kaart."); doe("INSERT OR IGNORE INTO samenlid VALUES (?,?,?)", k, g, Date.now()); sein(ledenIds(k)); }
+/* een code is de openbare link van iemand, of een uitnodiging voor één persoon */
 const deler = c => /^[a-z0-9]{12}$/.test(c || "") && een("SELECT * FROM gebruiker WHERE deelcode=?", c) || null;
+const genode = c => /^[a-z0-9]{12}$/.test(c || "") && een("SELECT * FROM uitnodiging WHERE code=?", c) || null;
 
 const api = {
   "GET ik": (req, res, u, _, url) => { if (!u) return { in: false, registreren: SOORT, gasten: GASTEN }; verleng(res, u); const v = ik(u); return url.searchParams.get("merk") === v.merk ? { in: true, zelfde: true } : v; },
@@ -219,21 +225,37 @@ const api = {
   "POST samenmee": (req, res, u, b) => { nodig(u); rem("vr" + u.id, 60, 3600000); const k = uitnodiging(b.code); voegLid(k.id, u.id); return { id: k.id }; },
   "POST samenweg": (req, res, u, b) => { nodig(u); const k = lidVan(b.id, u); samen(() => { doe("DELETE FROM samenlid WHERE kaart=? AND gebruiker=?", k.id, u.id); doe("DELETE FROM samenkaart WHERE id=? AND id NOT IN (SELECT kaart FROM samenlid)", k.id); }); sein([u.id, ...ledenIds(k.id)]); return {}; },
   "POST deel": (req, res, u, b) => { nodig(u); rem("deel" + u.id, 30, 3600000); const c = b.aan ? !b.nieuw && u.deelcode || code(12) : null; doe("UPDATE gebruiker SET deelcode=? WHERE id=?", c, u.id); return { deelcode: c }; },
-  "GET kijk": (req, res, u, _, url) => { rem("kijk" + adres(req), 120, 600000); const d = deler(url.searchParams.get("code")); if (!d) throw fout(404, "Deze link werkt niet meer. Vraag om een nieuwe."); const [a, b] = u ? [Math.min(u.id, d.id), Math.max(u.id, d.id)] : [];
-    return { ...openbaar(d, "gast"), zelf: u?.id === d.id, vriend: !!u && !!een("SELECT 1 FROM vriend WHERE a=? AND b=?", a, b), vriendId: "v" + d.id }; },
-  "POST vriend": (req, res, u, b) => { nodig(u); rem("vr" + u.id, 60, 3600000); const d = deler(b.code); if (!d) throw fout(404, "Deze link werkt niet meer. Vraag om een nieuwe."); if (d.id === u.id) throw fout(400, "Dit is je eigen link. Stuur hem naar iemand anders.");
-    samen(() => { doe("INSERT OR IGNORE INTO vriend VALUES (?,?,?)", Math.min(u.id, d.id), Math.max(u.id, d.id), Date.now()); optel(d.id); }); sein([d.id]); return { id: "v" + d.id }; },
+  "GET kijk": (req, res, u, _, url) => { rem("kijk" + adres(req), 120, 600000); const c = url.searchParams.get("code"), n = genode(c), d = n ? gebruiker(n.van) : deler(c); if (!d) throw fout(404, "Deze link werkt niet meer. Vraag om een nieuwe."); const [a, b] = u ? [Math.min(u.id, d.id), Math.max(u.id, d.id)] : [];
+    if (n && !n.geopend && u?.id !== d.id) { doe("UPDATE uitnodiging SET geopend=1 WHERE code=?", c); sein([d.id]); }
+    return { ...openbaar(d, "gast"), voor: n ? n.voor : "", zelf: u?.id === d.id, vriend: !!u && !!een("SELECT 1 FROM vriend WHERE a=? AND b=?", a, b), vriendId: "v" + d.id }; },
+  "POST vriend": (req, res, u, b) => { nodig(u); rem("vr" + u.id, 60, 3600000); const n = genode(b.code), d = n ? gebruiker(n.van) : deler(b.code); if (!d) throw fout(404, "Deze link werkt niet meer. Vraag om een nieuwe."); if (d.id === u.id) throw fout(400, "Dit is je eigen link. Stuur hem naar iemand anders.");
+    samen(() => { doe("INSERT OR IGNORE INTO vriend VALUES (?,?,?)", Math.min(u.id, d.id), Math.max(u.id, d.id), Date.now()); if (n) doe("DELETE FROM uitnodiging WHERE code=?", n.code); optel(d.id); }); sein([d.id]); return { id: "v" + d.id }; },
+  "POST nodig": (req, res, u, b) => { nodig(u); rem("deel" + u.id, 30, 3600000); const voor = tekst(b.voor, 40).trim(); if (!voor) throw fout(400, "Vul in wie je uitnodigt."); if (een("SELECT count(*) n FROM uitnodiging WHERE van=?", u.id).n >= 50) throw fout(400, "Er staan al 50 uitnodigingen open. Trek er eerst een paar in.");
+    const c = code(12); doe("INSERT INTO uitnodiging VALUES (?,?,?,?,0)", c, u.id, voor, Date.now()); return { code: c }; },
+  "POST nodigweg": (req, res, u, b) => { nodig(u); doe("DELETE FROM uitnodiging WHERE code=? AND van=?", tekst(b.code, 12), u.id); return {}; },
   "POST ontvriend": (req, res, u, b) => { nodig(u); const v = +String(b.id || "").slice(1); if (!Number.isInteger(v)) throw fout(400, "Onbekend."); doe("DELETE FROM vriend WHERE a=? AND b=?", Math.min(u.id, v), Math.max(u.id, v)); sein([v]); return {}; },
 };
 const GROOT = { "POST kaart": 8 * 1024 * 1024 };
 
+/* ---------- statistieken ---------- */
+const UMAMI = (() => {
+  const adres = (env.UMAMI_URL || "").trim(), id = (env.UMAMI_ID || "").trim(); if (!adres && !id) return null;
+  let u; try { u = new URL(adres); } catch {} if (!u || !/^https?:$/.test(u.protocol) || !/^[\w-]+$/.test(id)) { console.warn("Umami staat uit: vul bij UMAMI_URL het hele adres van script.js in en bij UMAMI_ID de website-id."); return null; }
+  if (u.pathname === "/") u.pathname = "/script.js"; return { url: u.href.replace(/&/g, "&amp;").replace(/"/g, "%22"), van: u.origin, host: u.host, id };
+})();
+const INVUL = {
+  "/index.html": d => UMAMI ? d.replace("</body>", `<script defer src="${UMAMI.url}" data-website-id="${UMAMI.id}" data-auto-track="false" data-do-not-track="true"></script>\n<script defer src="meting.js"></script>\n</body>`) : d,
+  "/privacy.html": d => d.replaceAll("{{BEHEERDER}}", () => (env.BEHEERDER || "Nog niet ingevuld").replace(/[<>&]/g, "")).replace("{{STATISTIEK}}", () => UMAMI
+    ? `We tellen bezoeken met Umami, op ${UMAMI.host}. Dat krijgt door welk onderdeel van de app je opent, via welke site je kwam, en je taal, schermformaat, browser en besturingssysteem. Uit je internetadres leidt het je land of regio af en welke bezoeken bij elkaar horen. Het plaatst geen cookies. Je naam, je gemeenten en de codes uit uitnodigingen sturen we niet mee. Staat Do Not Track aan in je browser, dan tellen we je niet. We tonen geen advertenties.`
+    : "We gebruiken geen statistieken of advertenties, en je gegevens gaan niet naar derden.") };
+
 /* ---------- bestanden ---------- */
 const TYPE = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
 const zlib = require("node:zlib"), bestand = new Map();
-(function lees(map) { for (const f of fs.readdirSync(map, { withFileTypes: true })) { const p = path.join(map, f.name); if (f.isDirectory()) lees(p); else if (TYPE[path.extname(p)]) { let d = fs.readFileSync(p); if (f.name === "privacy.html") d = Buffer.from(d.toString().replaceAll("{{BEHEERDER}}", (env.BEHEERDER || "Nog niet ingevuld").replace(/[<>&]/g, ""))); bestand.set("/" + path.relative(PUB, p).split(path.sep).join("/"), { d, t: TYPE[path.extname(p)], e: `"${hash(d).slice(0, 20)}"`, br: /woff2|png$/.test(p) ? null : zlib.brotliCompressSync(d, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }) }); } } })(PUB);
+(function lees(map) { for (const f of fs.readdirSync(map, { withFileTypes: true })) { const p = path.join(map, f.name); if (f.isDirectory()) lees(p); else if (TYPE[path.extname(p)]) { const naam = "/" + path.relative(PUB, p).split(path.sep).join("/"); let d = fs.readFileSync(p); if (INVUL[naam]) d = Buffer.from(INVUL[naam](d.toString())); bestand.set(naam, { d, t: TYPE[path.extname(p)], e: `"${hash(d).slice(0, 20)}"`, br: /woff2|png$/.test(p) ? null : zlib.brotliCompressSync(d, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }) }); } } })(PUB);
 function kop(res) {
   res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Referrer-Policy", "same-origin"); res.setHeader("Cross-Origin-Opener-Policy", "same-origin"); res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'self'${UMAMI ? " " + UMAMI.van : ""}; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'${UMAMI ? " " + UMAMI.van : ""}; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`);
   if (VEILIG) res.setHeader("Strict-Transport-Security", "max-age=31536000");
 }
 function stuurBestand(req, res, naam, st = 200) {
