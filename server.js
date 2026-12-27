@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS samengemeente (kaart TEXT NOT NULL REFERENCES samenka
 CREATE TABLE IF NOT EXISTS uitnodiging (code TEXT PRIMARY KEY, van INTEGER NOT NULL REFERENCES gebruiker ON DELETE CASCADE, voor TEXT NOT NULL, gemaakt INTEGER NOT NULL, geopend INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS uitnodiging_v ON uitnodiging(van); CREATE INDEX IF NOT EXISTS samenlid_g ON samenlid(gebruiker); CREATE INDEX IF NOT EXISTS samengemeente_d ON samengemeente(door);`);
 /* kolommen die er later bij kwamen */
-for (const [t, k, d] of [["gebruiker", "gast", "INTEGER NOT NULL DEFAULT 0"], ["gebruiker", "gezien", "INTEGER NOT NULL DEFAULT 0"], ...["gemeente", "samengemeente"].flatMap(t => [[t, "ingevoerd", "TEXT NOT NULL DEFAULT ''"], [t, "eerder", "INTEGER NOT NULL DEFAULT 0"], [t, "v", "INTEGER NOT NULL DEFAULT 1"]])])
+for (const [t, k, d] of [["gebruiker", "gast", "INTEGER NOT NULL DEFAULT 0"], ["gebruiker", "gezien", "INTEGER NOT NULL DEFAULT 0"], ...["gemeente", "samengemeente"].flatMap(t => [[t, "ingevoerd", "TEXT NOT NULL DEFAULT ''"], [t, "eerder", "INTEGER NOT NULL DEFAULT 0"], [t, "gezien", "TEXT NOT NULL DEFAULT '[]'"], [t, "v", "INTEGER NOT NULL DEFAULT 1"]])])
   if (!db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === k)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${k} ${d}`);
 const q = new Map(), sql = s => q.get(s) || q.set(s, db.prepare(s)).get(s);
 const een = (s, ...a) => sql(s).get(...a), alle = (s, ...a) => sql(s).all(...a), doe = (s, ...a) => sql(s).run(...a);
@@ -65,13 +65,15 @@ const schoonHerstel = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "
 const GEM = new Map(JSON.parse(fs.readFileSync(path.join(PUB, "gemeenten.json"), "utf8")).map(g => [g.id, g.n]));
 const tekst = (v, n) => typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, n) : "";
 const datum = v => typeof v === "string" && /^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/.test(v) ? v : "";
+/* highlights: "g:sleutel" is gezien, "w:sleutel" is bewaard. Staat iets er dubbel in, dan wint gezien */
+const schoonH = h => { const m = new Map(); for (const x of (Array.isArray(h) ? h : []).slice(0, 200)) if (typeof x === "string" && /^[gw]:[a-z0-9-]{1,60}$/.test(x)) { const k = x.slice(2); if (m.get(k) !== "g") m.set(k, x[0]); } return [...m].slice(0, 60).map(([k, v]) => v + ":" + k); };
 function schoon(r) {
   if (!r || typeof r !== "object") return null;
   return { s: r.s === "g" || r.s === "w" ? r.s : "", p: [...new Set((Array.isArray(r.p) ? r.p : []).slice(0, 300).map(x => tekst(x, 80)).filter(Boolean))],
     b: (Array.isArray(r.b) ? r.b : []).slice(0, 1000).filter(b => b && typeof b === "object").map(b => ({ i: tekst(b.i, 20) || code(8), p: tekst(b.p, 80), d: datum(b.d), t: tekst(b.t, 2000) })),
-    t: r.s === "g" && datum(r.t).length === 10 ? r.t : "", e: r.s === "g" && r.e === true };
+    t: r.s === "g" && datum(r.t).length === 10 ? r.t : "", e: r.s === "g" && r.e === true, h: schoonH(r.h) };
 }
-const unie = (a, b) => ({ s: a.s === "g" || b.s === "g" ? "g" : a.s || b.s, p: [...new Set([...a.p, ...b.p])], b: [...a.b.filter(x => !b.b.some(y => y.i === x.i)), ...b.b], t: [a.t, b.t].filter(Boolean).sort()[0] || "", e: !!(a.t && a.e || b.t && b.e) });
+const unie = (a, b) => ({ s: a.s === "g" || b.s === "g" ? "g" : a.s || b.s, p: [...new Set([...a.p, ...b.p])], b: [...a.b.filter(x => !b.b.some(y => y.i === x.i)), ...b.b], t: [a.t, b.t].filter(Boolean).sort()[0] || "", e: !!(a.t && a.e || b.t && b.e), h: schoonH([...a.h, ...b.h]) });
 function schoonProfiel(p) {
   const uit = { naam: tekst(p?.naam, 40).trim(), klaar: p?.klaar === true, thuis: null, sinds: datum(p?.sinds) };
   if (p?.thuis && GEM.has(p.thuis.g)) uit.thuis = { n: tekst(p.thuis.n, 80), g: p.thuis.g };
@@ -79,9 +81,9 @@ function schoonProfiel(p) {
 }
 
 /* ---------- gegevens lezen ---------- */
-const uitRij = r => ({ s: r.status, p: JSON.parse(r.plaatsen), b: JSON.parse(r.bezoeken), t: r.ingevoerd, e: !!r.eerder, v: r.v });
+const uitRij = r => ({ s: r.status, p: JSON.parse(r.plaatsen), b: JSON.parse(r.bezoeken), t: r.ingevoerd, e: !!r.eerder, h: JSON.parse(r.gezien), v: r.v });
 const stand = id => Object.fromEntries(alle("SELECT * FROM gemeente WHERE gebruiker=?", id).map(r => [r.id, uitRij(r)]));
-const KOL = "status, plaatsen, bezoeken, gewijzigd, ingevoerd, eerder, v";
+const KOL = "status, plaatsen, bezoeken, gewijzigd, ingevoerd, eerder, gezien, v";
 /* Schrijft gemeenten weg. Kent de afzender niet de laatste versie, dan worden beide samengevoegd in plaats van overschreven. */
 function schrijf(lijst, eig, kaart, door) {
   const T = kaart ? "samengemeente" : "gemeente", K = kaart ? "kaart" : "gebruiker", E = kaart || eig, v = {}, samengevoegd = {}; let nieuw = Date.now();
@@ -89,10 +91,10 @@ function schrijf(lijst, eig, kaart, door) {
     if (!GEM.has(id)) continue; let r = schoon(r0); if (!r) continue; const oud = een(`SELECT * FROM ${T} WHERE ${K}=? AND id=?`, E, id);
     if (oud && r0.v !== undefined && r0.v !== oud.v) { r = unie(uitRij(oud), r); samengevoegd[id] = r; }
     if (!r.s && !r.p.length && !r.b.length) { if (oud) doe(`DELETE FROM ${T} WHERE ${K}=? AND id=?`, E, id); v[id] = 0; continue; }
-    nieuw = Math.max(nieuw, (oud?.v || 0) + 1); v[id] = nieuw; const w = [r.s, JSON.stringify(r.p), JSON.stringify(r.b), Date.now(), r.t, r.e ? 1 : 0, nieuw];
+    nieuw = Math.max(nieuw, (oud?.v || 0) + 1); v[id] = nieuw; const w = [r.s, JSON.stringify(r.p), JSON.stringify(r.b), Date.now(), r.t, r.e ? 1 : 0, JSON.stringify(r.h), nieuw];
     if (JSON.stringify([w[1], w[2]]).length > 400000) throw fout(413, "Bij deze gemeente staat te veel tekst.");
-    if (oud) doe(`UPDATE ${T} SET status=?, plaatsen=?, bezoeken=?, gewijzigd=?, ingevoerd=?, eerder=?, v=?${kaart && oud.status !== r.s ? ", door=?" : ""} WHERE ${K}=? AND id=?`, ...w, ...(kaart && oud.status !== r.s ? [door] : []), E, id);
-    else doe(`INSERT INTO ${T} (${KOL}, ${K}, id${kaart ? ", door" : ""}) VALUES (?,?,?,?,?,?,?,?,?${kaart ? ",?" : ""})`, ...w, E, id, ...(kaart ? [door] : []));
+    if (oud) doe(`UPDATE ${T} SET status=?, plaatsen=?, bezoeken=?, gewijzigd=?, ingevoerd=?, eerder=?, gezien=?, v=?${kaart && oud.status !== r.s ? ", door=?" : ""} WHERE ${K}=? AND id=?`, ...w, ...(kaart && oud.status !== r.s ? [door] : []), E, id);
+    else doe(`INSERT INTO ${T} (${KOL}, ${K}, id${kaart ? ", door" : ""}) VALUES (?,?,?,?,?,?,?,?,?,?${kaart ? ",?" : ""})`, ...w, E, id, ...(kaart ? [door] : []));
   }
   return { v, samengevoegd };
 }
@@ -254,7 +256,7 @@ const TYPE = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; cha
 const zlib = require("node:zlib"), bestand = new Map();
 (function lees(map) { for (const f of fs.readdirSync(map, { withFileTypes: true })) { const p = path.join(map, f.name); if (f.isDirectory()) lees(p); else if (TYPE[path.extname(p)]) { const naam = "/" + path.relative(PUB, p).split(path.sep).join("/"); let d = fs.readFileSync(p); if (INVUL[naam]) d = Buffer.from(INVUL[naam](d.toString())); bestand.set(naam, { d, t: TYPE[path.extname(p)], e: `"${hash(d).slice(0, 20)}"`, br: /woff2|png$/.test(p) ? null : zlib.brotliCompressSync(d, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }) }); } } })(PUB);
 function kop(res) {
-  res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Referrer-Policy", "same-origin"); res.setHeader("Cross-Origin-Opener-Policy", "same-origin"); res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Referrer-Policy", "same-origin"); res.setHeader("Cross-Origin-Opener-Policy", "same-origin"); res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
   res.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'self'${UMAMI ? " " + UMAMI.van : ""}; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'${UMAMI ? " " + UMAMI.van : ""}; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`);
   if (VEILIG) res.setHeader("Strict-Transport-Security", "max-age=31536000");
 }

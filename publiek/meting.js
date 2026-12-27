@@ -2,7 +2,7 @@
    Automatisch meten staat uit: in het adres staan codes van uitnodigingen en namen van gemeenten, en die horen niet in de statistieken. */
 "use strict";
 (() => {
-  const DEEL = { kaart: "Mijn kaart", logboek: "Logboek", ideeen: "Ideeën", samen: "Samen", meer: "Meer", account: "Account", gemeente: "Gemeente", uitnodiging: "Uitnodiging", groepsuitnodiging: "Uitnodiging voor een groep" };
+  const DEEL = { kaart: "Kaart", ontdek: "Ontdek", toevoegen: "Toevoegen", samen: "Samen", ik: "Ik", logboek: "Logboek", importeren: "Importeren", instellingen: "Gegevens", account: "Account", gemeente: "Gemeente", uitnodiging: "Uitnodiging", groepsuitnodiging: "Uitnodiging voor een groep" };
   let vorige = "";
   const tel = deel => {
     if (deel === vorige || !window.umami) return;

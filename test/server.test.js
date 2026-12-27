@@ -94,3 +94,16 @@ test("Umami staat standaard uit en is met twee instellingen aan te zetten", asyn
     await proef({ UMAMI_URL: "https://stats.voorbeeld.nl", UMAMI_ID: '"><script>' }, async () => assert.ok(!(await (await fetch(U + "/")).text()).includes("umami")));
   } finally { fs.rmSync(m2, { recursive: true, force: true }); }
 });
+test("highlights: elke gemeente heeft er, met bestaande plaatsen en unieke sleutels", () => {
+  const lees = f => JSON.parse(fs.readFileSync(path.join(__dirname, "..", "publiek", f), "utf8")), { h, w, p, r } = lees("ontdek.json"), gem = lees("gemeenten.json"), ids = gem.map(g => g.id), pl = new Set(lees("plaatsen.json").map(x => x[1] + "|" + x[0]));
+  assert.deepEqual(Object.keys(h).sort(), [...ids].sort()); assert.deepEqual(Object.keys(w).sort(), [...ids].sort());
+  for (const [id, l] of Object.entries(h)) { const s = new Set(); assert.ok(l.filter(x => x[0] !== "z").length >= 2, id);
+    for (const [c, n, p, t] of l) { assert.match(c, /^[mcnebz]$/, id + n); assert.ok(n && t && t.length < 90, `${id}: ${n}`); assert.ok(!p || pl.has(id + "|" + p), `${id}: ${n} staat in ${p}`); const k = n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); assert.ok(k && k.length <= 60 && !s.has(k), `${id}: ${n} is dubbel of te lang`); s.add(k); } }
+  assert.ok(Object.keys(p).every(x => gem.some(g => g.p === x))); for (const z of [...Object.values(p), ...r.map(x => x.z).filter(Boolean)]) assert.ok(z[0] && z[1] && z[1].length < 90, z[0]);
+  for (const x of r) assert.ok(x.id && x.n && x.t && x.g.length > 2 && x.g.every(i => ids.includes(i)), x.id);
+});
+test("highlights bewaren en samenvoegen, gezien wint van bewaard", async () => {
+  const g = mens(); await g("POST", "gast", {}); await g("POST", "kaart", { g: { goes: { s: "g", h: ["w:grote-kerk", "g:grote-kerk", "g:Fout!", 5] } } }); let r = (await g("GET", "ik")).g.goes; assert.deepEqual(r.h, ["g:grote-kerk"]);
+  await g("POST", "kaart", { g: { goes: { s: "g", h: ["w:grote-kerk", "w:haven"], v: 1 } } }); r = (await g("GET", "ik")).g.goes; assert.deepEqual(r.h.sort(), ["g:grote-kerk", "w:haven"]);
+  await g("POST", "kaart", { g: { goes: { s: "g", h: [], v: r.v } } }); assert.deepEqual((await g("GET", "ik")).g.goes.h, []);
+});
